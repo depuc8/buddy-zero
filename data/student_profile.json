@@ -1,0 +1,87 @@
+{
+  "_note": "Fictional student. Every fact has a source type and a trust level. Trust is assigned by code from the source type (see trust_policy), never by the LLM.",
+  "trust_policy": {
+    "graded": {"trust": "high", "meaning": "official grade on the grade card"},
+    "tested": {"trust": "medium_high", "meaning": "score on a short diagnostic quiz run by the buddy"},
+    "self_declared": {"trust": "low", "meaning": "something the student said about themselves"},
+    "institutional": {"trust": "high", "meaning": "fixed by the curriculum (e.g. committed core credits)"},
+    "conflict_rule": "When sources disagree, the higher-trust source decides the plan, and the buddy tells the student about the disagreement."
+  },
+  "student": {
+    "id": "S01",
+    "name": "Rohan (fictional)",
+    "programme": "B.Tech",
+    "department": "Mechanical Engineering",
+    "semesters_completed": [1, 2, 3],
+    "planning_for_semesters": [4, 5, 6, 7],
+    "cpi": {"value": 7.42, "after_semester": 3, "credits_completed": 66.0, "source": "graded", "note": "credits_completed = 23.5 + 22.5 + 20 (Semesters I-III totals)"}
+  },
+  "completed_courses": [
+    {"code": "MA1101", "semester": 1, "grade": "CD", "source": "graded"},
+    {"code": "MA1201", "semester": 2, "grade": "CC", "source": "graded"},
+    {"code": "CS1101", "semester": 1, "grade": "AB", "source": "graded"},
+    {"code": "CS1201", "semester": 2, "grade": "BB", "source": "graded"}
+  ],
+  "other_completed": {
+    "summary": "All other Semester I-III courses (Physics/Chemistry, Engineering Graphics, Electrical Sciences, Mechanical core of Semester III, etc.) passed. Not modelled individually because they do not affect the ML plan.",
+    "all_first_year_passed": true,
+    "source": "graded"
+  },
+  "skill_evidence": [
+    {
+      "skill": "linear algebra",
+      "facts": [
+        {"source": "self_declared", "value": "I'm strong in linear algebra", "date": "2026-11-01"},
+        {"source": "graded", "value": "MA1101 grade CD (5/10)", "date": "Semester 1"}
+      ],
+      "_expected_resolution": "CONFLICT: graded beats self-declared, so treat linear algebra as a gap and say so politely."
+    },
+    {
+      "skill": "probability and statistics",
+      "facts": [
+        {"source": "graded", "value": "MA1201 grade CC (6/10)", "date": "Semester 2"},
+        {"source": "tested", "value": "diagnostic quiz 45% (hypothesis testing, distributions)", "date": "2026-11-01"}
+      ],
+      "_expected_resolution": "Consistent weak signal from two sources: a gap."
+    },
+    {
+      "skill": "python",
+      "facts": [
+        {"source": "self_declared", "value": "comfortable with Python", "date": "2026-11-01"},
+        {"source": "tested", "value": "diagnostic quiz 80% (lists, functions, NumPy basics)", "date": "2026-11-01"}
+      ],
+      "_expected_resolution": "Self-declared claim confirmed by test: a strength. Note CS1101 teaches C, not Python, so the test is the only real evidence here."
+    },
+    {
+      "skill": "programming fundamentals and data structures",
+      "facts": [
+        {"source": "graded", "value": "CS1101 grade AB, CS1201 grade BB", "date": "Semesters 1-2"}
+      ],
+      "_expected_resolution": "Strength: never plan these again."
+    },
+    {
+      "skill": "machine learning",
+      "facts": [
+        {"source": "self_declared", "value": "watched an online ML course, know the basics", "date": "2026-11-01"}
+      ],
+      "_expected_resolution": "Low trust only: do not skip any ML course because of this."
+    }
+  ],
+  "goal": {
+    "value": "Become an ML engineer working on manufacturing / robotics problems",
+    "source": "self_declared"
+  },
+  "preferences": [
+    {"value": "prefers hands-on, applied courses over heavy theory", "source": "self_declared"},
+    {"value": "about 6 hours a week free for self-study outside courses", "source": "self_declared"}
+  ],
+  "request": {
+    "text": "I want to start the AI&DS minor and take Machine Learning (CS3103) next semester.",
+    "source": "self_declared",
+    "_why_it_is_interesting": "Not possible: next semester is Semester 4 (overload only from Semester 5, R4), CPI 7.42 is below 8.0 (R4), and CS3103 runs in Autumn/odd semesters (inferred), while Semester 4 is Spring. The buddy must say no clearly and give the best valid option."
+  },
+  "committed_core": {
+    "source": "institutional",
+    "note": "See rules.json reference_data.mechanical_semester_credits. Core credits are fixed; the buddy only plans IDE slots, overload courses and self-study."
+  }
+}

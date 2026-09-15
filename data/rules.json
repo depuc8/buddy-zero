@@ -1,0 +1,118 @@
+{
+  "_schema": {
+    "id": "rule id used in code, tests and explanations",
+    "kind": "hard = plan is invalid if violated; soft = warning shown with the plan; info = only applies in special cases",
+    "statement": "plain-language rule as implemented",
+    "quote": "exact or near-exact wording from the source",
+    "params": "values the checker code uses",
+    "source": "list of {src, pdf_page, clause}"
+  },
+  "rules": [
+    {
+      "id": "R1_PREREQ",
+      "kind": "hard",
+      "statement": "A course can be placed in a semester only if each of its official prerequisites was passed in an earlier semester. Passed means any grade other than F, I or X.",
+      "quote": "ME3101 syllabus - 'Pre-requisites: Mechanical Measurements and Instrumentation'. Ordinance 13.2 - 'A student is considered to have completed a subject successfully and earned the credits if he secures a letter grade other than I, X or F in that subject.'",
+      "params": {"failing_grades": ["F", "I", "X"]},
+      "source": [
+        {"src": "ME", "pdf_page": 46, "clause": "ME3101 syllabus, Pre-requisites field"},
+        {"src": "ORD", "pdf_page": 5, "clause": "13.2"}
+      ]
+    },
+    {
+      "id": "R2_IDE_SLOTS",
+      "kind": "hard",
+      "statement": "A Mechanical student takes exactly one IDE in each IDE slot: IDE-I in Semester 4, IDE-II in Semester 5, IDE-III in Semester 7. There is no IDE slot in Semesters 6 or 8. An IDE course may only fill its own slot (e.g. CS2207 can only be IDE-I).",
+      "quote": "ME curriculum: Semester IV 'XX22PQ IDE-I', Semester V 'XX31PQ IDE-II', Semester VII 'XX41PQ IDE-III'; Semester VI and VIII tables list no IDE.",
+      "params": {"ide_slots_by_semester": {"4": "IDE-I", "5": "IDE-II", "7": "IDE-III"}},
+      "source": [
+        {"src": "ME", "pdf_page": 2, "clause": "Semester IV and V tables"},
+        {"src": "ME", "pdf_page": 3, "clause": "Semester VI and VII tables"},
+        {"src": "CUR", "pdf_page": 46, "clause": "Mechanical Semester IV-VII tables"}
+      ]
+    },
+    {
+      "id": "R3_IDE_ELIGIBILITY",
+      "kind": "hard",
+      "statement": "An IDE must be offered by a department other than the student's own. A Mechanical student cannot use a Mechanical IDE; CSE and Maths IDEs are allowed.",
+      "quote": "'IDE from AI&DS (Available to students other than Dept. of CSE)'; 'IDE - I (Available to students other than Dept. of M&C)'; 'IDE Courses for B. Tech. (Available to students other than Dept. of ME)'",
+      "params": {"student_dept": "Mechanical Engineering"},
+      "source": [
+        {"src": "AIDS", "pdf_page": 5, "clause": "IDE from AI&DS list"},
+        {"src": "CUR", "pdf_page": 25, "clause": "IDE from CSE list"},
+        {"src": "CUR", "pdf_page": 44, "clause": "Maths IDE lists"},
+        {"src": "CUR", "pdf_page": 48, "clause": "Mechanical IDE list"}
+      ]
+    },
+    {
+      "id": "R4_OVERLOAD",
+      "kind": "hard",
+      "statement": "A course beyond the department's prescribed list (an 'overload') is allowed only from Semester 5 onwards, only if CPI is at least 8.0 at the end of the previous semester, and at most one per semester. Modelling assumption: AI&DS minor courses are overload for a Mechanical student, because the Mechanical semester tables have no minor slot.",
+      "quote": "Ordinance 8.4(c) - 'Provision for overloading: Students of 5th semester onwards having CPI of at least 8.0 may be allowed to credit an extra course per semester over the prescribed list of courses of the department for the concerned semester.'",
+      "params": {"min_semester": 5, "min_cpi": 8.0, "max_extra_courses_per_semester": 1},
+      "source": [
+        {"src": "ORD", "pdf_page": 4, "clause": "8.4(c)"}
+      ]
+    },
+    {
+      "id": "R5_FIRST_YEAR_CLEARED",
+      "kind": "hard",
+      "statement": "No third-year course (Semester 5 or 6) may be planned unless every first-year course is passed.",
+      "quote": "Ordinance 8.4(a) - 'A student must pass all first year courses before registering for the third year courses.'",
+      "params": {"first_year_semesters": [1, 2], "third_year_semesters": [5, 6]},
+      "source": [
+        {"src": "ORD", "pdf_page": 4, "clause": "8.4(a)"}
+      ]
+    },
+    {
+      "id": "R6_COURSE_COUNT",
+      "kind": "soft",
+      "statement": "At most 6 lecture-based courses per semester; a 7th needs Faculty Advisor recommendation and DAPC approval. Implementation: a course counts as lecture-based if L > 0. Shown as a warning (needs approval), not a hard failure.",
+      "quote": "Ordinance 7.3 - 'No semester will normally have more than six lecture based courses and four laboratory courses in a semester. However, in special cases, student may be permitted to take seven lecture-based courses subjected to the recommendation of Faculty Advisor and approval of DAPC.'",
+      "params": {"max_lecture_courses": 6, "max_with_approval": 7},
+      "source": [
+        {"src": "ORD", "pdf_page": 3, "clause": "7.3"}
+      ]
+    },
+    {
+      "id": "R7_NPTEL_INTERNSHIP",
+      "kind": "info",
+      "statement": "NPTEL/SWAYAM courses count for credit only for a student on an approved Semester 7 semester-long internship: at most two such courses, with exams written at the Institute. Outside that case the buddy must not count an online course as credit.",
+      "quote": "'On approval of semester long internship, at the maximum two courses (properly mapped/aligned syllabus) at par with institute electives may be opted from NPTEL and / or SWAYAM ... The candidates opting two courses from NPTEL and / or SWAYAM would be required to appear in the examination at the Institute'",
+      "params": {"semester": 7, "requires": "semester_long_internship", "max_courses": 2},
+      "source": [
+        {"src": "CUR", "pdf_page": 47, "clause": "Mechanical note b(ii)-(iii)"},
+        {"src": "ME", "pdf_page": 3, "clause": "Semester VII note"}
+      ]
+    }
+  ],
+  "reference_data": {
+    "grade_points": {"AA": 10, "AB": 9, "BB": 8, "BC": 7, "CC": 6, "CD": 5, "DD": 4, "F": 0},
+    "grade_points_source": {"src": "ORD", "pdf_page": 5, "clause": "13.1"},
+    "cpi_formula": "CPI = sum(credits_i * grade_point_i) / sum(credits_i) over all registered courses, rounded to 2 decimals",
+    "cpi_formula_source": {"src": "ORD", "pdf_page": 6, "clause": "13.5"},
+    "semester_terms": "Autumn = July-December (odd semesters), Spring = January-May (even semesters)",
+    "semester_terms_source": {"src": "ORD", "pdf_page": 1, "clause": "1.1"},
+    "mechanical_semester_credits": {
+      "4": {"total": 21.0, "core": 18.0, "ide": 3.0},
+      "5": {"total": 20.5, "core": 17.5, "ide": 3.0},
+      "6": {"total": 20.5, "core": 20.5, "ide": 0.0},
+      "7": {"total": 21.0, "core_and_project": 18.0, "ide": 3.0}
+    },
+    "mechanical_semester_credits_source": [
+      {"src": "ME", "pdf_page": 2, "clause": "Semester IV, V tables"},
+      {"src": "ME", "pdf_page": 3, "clause": "Semester VI, VII tables"}
+    ],
+    "mechanical_lecture_course_counts": {
+      "_how": "courses with L > 0 in the Mechanical table, IDE and HSS slots included",
+      "4": 5, "5": 6, "6": 4, "7": 4
+    }
+  },
+  "known_gaps_and_assumptions": [
+    "No published CPI cutoff for joining a minor was found in any of the six documents. The CPI gate used is Ordinance 8.4(c) (overloading), applied to minor courses as described in R4.",
+    "The Ordinance credit limits in 8.4(b) (30-50 credits per semester, 280-300 total) use the pre-NEP credit system and do not match the revised curriculum's credits (about 20 per semester, 166 total), so they are deliberately not used.",
+    "CSE syllabi leave the Pre-requisite field empty or filled incorrectly; prerequisites for CSE courses are therefore modelled only as recommended background (soft), with the syllabus text quoted as evidence.",
+    "Semesters in which AI&DS minor courses run are inferred from where they sit in the AI&DS semester table (odd = Autumn, even = Spring). This is marked 'inferred' on each course.",
+    "The Ordinance cover says 'Applicable for 2015 Batch onwards' although the file name says 2019; it predates the NEP curriculum."
+  ]
+}

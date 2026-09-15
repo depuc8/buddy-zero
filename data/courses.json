@@ -1,0 +1,328 @@
+{
+  "_schema": {
+    "code": "official course code",
+    "credits": "NEP credits as listed in the curriculum",
+    "ltp": "Lecture-Tutorial-Practical hours per week",
+    "dept": "offering department",
+    "category": "first_year_core | me_core | ide | minor_aids | other_programme_core",
+    "slot": "where it sits for a Mechanical student: semester number, or IDE slot, or minor",
+    "offered_in": "semester(s) in which it runs; 'basis' says whether this is stated or inferred",
+    "available_to_me": "can a Mechanical B.Tech student register for it",
+    "official_prerequisites": "only what the syllabus prerequisite field actually says; hard rule",
+    "recommended_background": "inferred from syllabus content, with quoted evidence; soft warning only",
+    "overlaps_with": "topic overlap with another course, with evidence; used to avoid redundant picks",
+    "skills": "3-7 topics taken from the syllabus content",
+    "source": "list of {src, pdf_page, what}"
+  },
+  "courses": [
+    {
+      "code": "MA1101",
+      "title": "Calculus and Linear Algebra",
+      "credits": 4.0,
+      "ltp": "3-1-0",
+      "dept": "Mathematics",
+      "category": "first_year_core",
+      "slot": {"semester": 1},
+      "offered_in": {"semesters": [1], "basis": "stated (common first-year curriculum)"},
+      "available_to_me": true,
+      "official_prerequisites": [],
+      "recommended_background": [],
+      "overlaps_with": [],
+      "skills": ["multivariable differential calculus", "multiple integrals", "vector spaces and linear transformations", "matrix algebra (rank, inverse, linear systems)", "eigenvalues, eigenvectors and diagonalization"],
+      "source": [
+        {"src": "CUR", "pdf_page": 1, "what": "Semester I table, credits"},
+        {"src": "ME", "pdf_page": 7, "what": "syllabus"}
+      ]
+    },
+    {
+      "code": "MA1201",
+      "title": "Probability Theory and Ordinary Differential Equations",
+      "credits": 4.0,
+      "ltp": "3-1-0",
+      "dept": "Mathematics",
+      "category": "first_year_core",
+      "slot": {"semester": 2},
+      "offered_in": {"semesters": [2], "basis": "stated (common first-year curriculum)"},
+      "available_to_me": true,
+      "official_prerequisites": [],
+      "recommended_background": [],
+      "overlaps_with": [],
+      "skills": ["random variables and probability distributions", "expectation and variance", "parameter estimation and maximum likelihood", "confidence intervals and hypothesis testing", "ordinary differential equations"],
+      "source": [
+        {"src": "CUR", "pdf_page": 1, "what": "Semester II table, credits"},
+        {"src": "ME", "pdf_page": 19, "what": "syllabus"}
+      ]
+    },
+    {
+      "code": "CS1101",
+      "title": "Foundations of Programming",
+      "credits": 4.5,
+      "ltp": "3-0-3",
+      "dept": "Computer Science & Engineering",
+      "category": "first_year_core",
+      "slot": {"semester": 1},
+      "offered_in": {"semesters": [1], "basis": "stated (common first-year curriculum)"},
+      "available_to_me": true,
+      "official_prerequisites": [],
+      "recommended_background": [],
+      "overlaps_with": [],
+      "skills": ["programming in C", "control flow and functions", "arrays and pointers", "recursion vs iteration", "debugging and testing"],
+      "source": [
+        {"src": "CUR", "pdf_page": 1, "what": "Semester I table, credits"},
+        {"src": "ME", "pdf_page": 9, "what": "syllabus (objectives mention a C program)"}
+      ]
+    },
+    {
+      "code": "CS1201",
+      "title": "Data Structure",
+      "credits": 4.5,
+      "ltp": "3-0-3",
+      "dept": "Computer Science & Engineering",
+      "category": "first_year_core",
+      "slot": {"semester": 2},
+      "offered_in": {"semesters": [2], "basis": "stated (common first-year curriculum)"},
+      "available_to_me": true,
+      "official_prerequisites": [],
+      "recommended_background": [],
+      "overlaps_with": [],
+      "skills": ["asymptotic analysis", "stacks, queues and linked lists", "trees and traversals", "searching and sorting", "graphs, MST and shortest paths"],
+      "source": [
+        {"src": "CUR", "pdf_page": 1, "what": "Semester II table, credits"},
+        {"src": "ME", "pdf_page": 20, "what": "syllabus"}
+      ]
+    },
+    {
+      "code": "ME2204",
+      "title": "Mechanical Measurements and Instrumentation",
+      "credits": 4.0,
+      "ltp": "3-0-2",
+      "dept": "Mechanical Engineering",
+      "category": "me_core",
+      "slot": {"semester": 4},
+      "offered_in": {"semesters": [4], "basis": "stated (ME Semester IV table; syllabus says 'fourth')"},
+      "available_to_me": true,
+      "official_prerequisites": [],
+      "recommended_background": [],
+      "overlaps_with": [],
+      "skills": ["generalized measurement systems", "static and dynamic instrument response", "systematic and random errors", "statistical analysis of data and uncertainty propagation", "data acquisition and digitization"],
+      "source": [
+        {"src": "ME", "pdf_page": 2, "what": "Semester IV table, credits"},
+        {"src": "ME", "pdf_page": 43, "what": "syllabus; Pre-requisites: Nil"}
+      ]
+    },
+    {
+      "code": "ME3101",
+      "title": "Data Analytics and Machine Learning Tools for Engineers",
+      "credits": 3.5,
+      "ltp": "1-2-1",
+      "dept": "Mechanical Engineering",
+      "category": "me_core",
+      "slot": {"semester": 5},
+      "offered_in": {"semesters": [5], "basis": "stated (ME Semester V table; syllabus says 'Fifth')"},
+      "available_to_me": true,
+      "official_prerequisites": ["ME2204"],
+      "recommended_background": [],
+      "overlaps_with": [
+        {"course": "CS3103", "evidence": "both cover supervised learning, overfitting, regression, classification, k-means and KNN"},
+        {"course": "CS2207", "evidence": "both cover distributions, linear regression, KNN and k-means"}
+      ],
+      "skills": ["statistical visualization and evaluation of data", "probability distributions and distribution fitting", "linear regression and model fitting", "optimization tools", "supervised learning and overfitting", "neural networks, deep learning and CNNs", "k-means clustering and k-nearest neighbours"],
+      "source": [
+        {"src": "ME", "pdf_page": 2, "what": "Semester V table, credits"},
+        {"src": "ME", "pdf_page": 46, "what": "syllabus; Pre-requisites: Mechanical Measurements and Instrumentation (= ME2204)"}
+      ]
+    },
+    {
+      "code": "ME3105",
+      "title": "Numerical Methods for Engineers",
+      "credits": 3.0,
+      "ltp": "3-0-0",
+      "dept": "Mechanical Engineering",
+      "category": "me_core",
+      "slot": {"semester": 5},
+      "offered_in": {"semesters": [5], "basis": "stated (ME Semester V table; syllabus says 'Fifth')"},
+      "available_to_me": true,
+      "official_prerequisites": [],
+      "recommended_background": [],
+      "overlaps_with": [
+        {"course": "MA2206", "evidence": "both cover Gauss elimination, LU decomposition, Newton-Raphson, interpolation, Simpson's rule and Runge-Kutta"}
+      ],
+      "skills": ["truncation and round-off error", "linear systems: Gauss elimination and LU decomposition", "iterative methods and eigenvalues", "root finding (bisection, Newton-Raphson)", "numerical differentiation and integration", "regression, interpolation and splines", "ODE initial value problems (Runge-Kutta)"],
+      "source": [
+        {"src": "ME", "pdf_page": 2, "what": "Semester V table, credits"},
+        {"src": "ME", "pdf_page": 52, "what": "syllabus; Pre-requisites: Nil"}
+      ]
+    },
+    {
+      "code": "CS2207",
+      "title": "Introduction to Data Science",
+      "credits": 3.0,
+      "ltp": "3-0-0",
+      "dept": "Computer Science & Engineering",
+      "category": "ide",
+      "slot": {"ide": "IDE-I", "semester": 4},
+      "offered_in": {"semesters": [4], "basis": "stated (IDE list gives Semester-4)"},
+      "available_to_me": true,
+      "official_prerequisites": [],
+      "recommended_background": [],
+      "overlaps_with": [
+        {"course": "ME3101", "evidence": "both cover distributions, linear regression, KNN and k-means"}
+      ],
+      "skills": ["Python for data science (pandas, NumPy, scikit-learn, Matplotlib)", "exploratory data analysis", "probability, distributions and central limit theorem", "inferential statistics and hypothesis testing", "supervised learning: linear regression, kNN, Naive Bayes, decision trees", "unsupervised learning: k-means, DBSCAN, GMM, PCA"],
+      "source": [
+        {"src": "AIDS", "pdf_page": 5, "what": "IDE list: 'Available to students other than Dept. of CSE', IDE-I, Semester-4"},
+        {"src": "CUR", "pdf_page": 25, "what": "IDE from CSE list"},
+        {"src": "CSE", "pdf_page": 94, "what": "syllabus"}
+      ]
+    },
+    {
+      "code": "MA2206",
+      "title": "Introduction to Numerical Methods",
+      "credits": 3.0,
+      "ltp": "3-0-0",
+      "dept": "Mathematics",
+      "category": "ide",
+      "slot": {"ide": "IDE-I", "semester": 4},
+      "offered_in": {"semesters": [4], "basis": "inferred (listed under IDE-I, which is the Semester IV slot)"},
+      "available_to_me": true,
+      "official_prerequisites": [],
+      "recommended_background": [],
+      "overlaps_with": [
+        {"course": "ME3105", "evidence": "both cover Gauss elimination, LU decomposition, Newton-Raphson, interpolation, Simpson's rule and Runge-Kutta"}
+      ],
+      "skills": ["floating point representation and numerical error", "root finding for nonlinear equations", "linear systems: Gaussian elimination, LU, Jacobi, Gauss-Seidel", "interpolation and least squares", "numerical differentiation and integration", "numerical solution of ODEs and PDEs"],
+      "source": [
+        {"src": "CUR", "pdf_page": 44, "what": "IDE-I list (Available to students other than Dept. of M&C)"},
+        {"src": "MC", "pdf_page": 72, "what": "syllabus"}
+      ]
+    },
+    {
+      "code": "CS3106",
+      "title": "Computer Graphics",
+      "credits": 3.0,
+      "ltp": "3-0-0",
+      "dept": "Computer Science & Engineering",
+      "category": "ide",
+      "slot": {"ide": "IDE-II", "semester": 5},
+      "offered_in": {"semesters": [5], "basis": "stated (IDE list gives Semester-5)"},
+      "available_to_me": true,
+      "official_prerequisites": [],
+      "recommended_background": [],
+      "overlaps_with": [],
+      "skills": ["graphics rendering pipeline", "rasterization", "2D and 3D transformations", "clipping and polygon filling", "parametric curves (Bezier)"],
+      "source": [
+        {"src": "AIDS", "pdf_page": 5, "what": "IDE list: IDE-II, Semester-5 (the only CSE option for IDE-II)"},
+        {"src": "CSE", "pdf_page": 95, "what": "syllabus"}
+      ]
+    },
+    {
+      "code": "CS4113",
+      "title": "Data Analysis and Visualization",
+      "credits": 3.0,
+      "ltp": "3-0-0",
+      "dept": "Computer Science & Engineering",
+      "category": "ide",
+      "slot": {"ide": "IDE-III", "semester": 7},
+      "offered_in": {"semesters": [7], "basis": "stated (IDE list gives Semester-7)"},
+      "available_to_me": true,
+      "official_prerequisites": [],
+      "recommended_background": [],
+      "overlaps_with": [],
+      "skills": ["data collection, cleaning and preprocessing", "statistical analysis of data", "data visualization best practices", "tools: Python, R, Tableau", "communicating findings from data"],
+      "source": [
+        {"src": "AIDS", "pdf_page": 5, "what": "IDE list: IDE-III, Semester-7"},
+        {"src": "CSE", "pdf_page": 96, "what": "syllabus"}
+      ]
+    },
+    {
+      "code": "CS2103",
+      "title": "Artificial Intelligence Concepts",
+      "credits": 3.0,
+      "ltp": "2-0-2",
+      "dept": "Computer Science & Engineering",
+      "category": "minor_aids",
+      "slot": {"minor": "AI&DS Minor-1"},
+      "offered_in": {"semesters": [3, 5, 7], "basis": "inferred: placed in Semester III of the AI&DS table, i.e. an Autumn (odd) semester course (ORD 1.1: Autumn = July-December)"},
+      "available_to_me": true,
+      "official_prerequisites": [],
+      "recommended_background": [],
+      "overlaps_with": [
+        {"course": "ME3101", "evidence": "both introduce supervised/unsupervised learning and CNNs"}
+      ],
+      "skills": ["AI history, subfields and applications", "data science pipeline from collection to evaluation", "supervised and unsupervised learning", "feature selection and dimensionality reduction", "intro to deep learning: CNN, RNN, attention, GANs"],
+      "source": [
+        {"src": "AIDS", "pdf_page": 5, "what": "Minor in AI&DS list (Minor-1)"},
+        {"src": "CUR", "pdf_page": 20, "what": "Minor in AI&DS list"},
+        {"src": "AIDS", "pdf_page": 24, "what": "syllabus"}
+      ]
+    },
+    {
+      "code": "CS3103",
+      "title": "Machine Learning",
+      "credits": 4.5,
+      "ltp": "3-0-3",
+      "dept": "Computer Science & Engineering",
+      "category": "minor_aids",
+      "slot": {"minor": "AI&DS Minor-3"},
+      "offered_in": {"semesters": [5, 7], "basis": "inferred: placed in Semester V of the AI&DS table, i.e. an Autumn (odd) semester course"},
+      "available_to_me": true,
+      "official_prerequisites": [],
+      "recommended_background": [
+        {"course": "MA1201", "evidence": "syllabus covers Bayes classifier and bias-variance trade-off, which rely on probability"}
+      ],
+      "overlaps_with": [
+        {"course": "ME3101", "evidence": "both cover supervised learning, overfitting, regression, classification, k-means and KNN"}
+      ],
+      "skills": ["bias-variance trade-off and regularization", "linear, nonlinear and logistic regression", "classification: kNN, Bayes, decision tree, random forest, SVM", "clustering: k-means and hierarchical", "data reduction and ensemble learning"],
+      "source": [
+        {"src": "AIDS", "pdf_page": 5, "what": "Minor in AI&DS list (Minor-3)"},
+        {"src": "AIDS", "pdf_page": 38, "what": "syllabus"}
+      ]
+    },
+    {
+      "code": "CS3202",
+      "title": "Deep Learning",
+      "credits": 4.5,
+      "ltp": "3-0-3",
+      "dept": "Computer Science & Engineering",
+      "category": "minor_aids",
+      "slot": {"minor": "AI&DS Minor-4"},
+      "offered_in": {"semesters": [6], "basis": "inferred: placed in Semester VI of the AI&DS table, i.e. a Spring (even) semester course"},
+      "available_to_me": true,
+      "official_prerequisites": [],
+      "_prerequisite_note": "The syllabus Pre-requisite field reads 'offline' (a data-entry error), so no official prerequisite is recorded.",
+      "recommended_background": [
+        {"course": "MA1101", "evidence": "syllabus: 'overview of linear algebra' and 'Multivariable taylor series'"},
+        {"course": "ME3101", "evidence": "syllabus: 'Basics of machine learning (linear regression, classification)'; ME3101 covers these"},
+        {"course": "CS3103", "evidence": "syllabus: 'Basics of machine learning (linear regression, classification)'; alternative to ME3101"}
+      ],
+      "overlaps_with": [],
+      "skills": ["deep feed-forward networks and activation functions", "gradient descent, SGD and backpropagation", "regularization: L1/L2, dropout, early stopping", "optimizers: momentum, Adam, AdaGrad", "CNNs for computer vision", "RNN, LSTM, GRU for sequences", "autoencoders and transformers"],
+      "source": [
+        {"src": "AIDS", "pdf_page": 5, "what": "Minor in AI&DS list (Minor-4)"},
+        {"src": "AIDS", "pdf_page": 43, "what": "syllabus"}
+      ]
+    },
+    {
+      "code": "MA2203",
+      "title": "Numerical Linear Algebra",
+      "credits": 4.0,
+      "ltp": "3-0-2",
+      "dept": "Mathematics",
+      "category": "other_programme_core",
+      "slot": {"note": "M&C Semester IV core"},
+      "offered_in": {"semesters": [4], "basis": "stated (M&C Semester IV table)"},
+      "available_to_me": false,
+      "_availability_note": "Listed only as M&C core; it is not in the Maths IDE lists (CUR p.44), so a Mechanical student has no registered route to it. Included so the buddy can say clearly that this ideal linear-algebra course is not available.",
+      "official_prerequisites": [],
+      "recommended_background": [],
+      "overlaps_with": [],
+      "skills": ["review of linear algebra", "vector/matrix norms and condition numbers", "least squares problems", "singular value decomposition", "numerical eigenvalue computation", "iterative and Krylov solvers"],
+      "source": [
+        {"src": "CUR", "pdf_page": 41, "what": "M&C Semester IV table"},
+        {"src": "CUR", "pdf_page": 44, "what": "Maths IDE lists (MA2203 absent)"},
+        {"src": "MC", "pdf_page": 30, "what": "syllabus"}
+      ]
+    }
+  ]
+}

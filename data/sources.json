@@ -1,0 +1,29 @@
+{
+  "_note": "All page numbers in courses.json and rules.json are PDF page numbers (the page counter in a PDF viewer), not the number printed at the bottom of the page.",
+  "sources": {
+    "CUR": {
+      "title": "IIT Patna Revised Curriculum (NEP-2020), all programmes",
+      "url": "https://academics.iitp.ac.in/revised_curriculum/Revised_Curriculumn.pdf"
+    },
+    "ME": {
+      "title": "IIT Patna B.Tech Mechanical Engineering - curriculum and syllabus (includes common first-year syllabi)",
+      "url": "https://academics.iitp.ac.in/revised_syllabus/syllabys/ME_B.Tech._Program_(ME)_Done.pdf"
+    },
+    "MC": {
+      "title": "IIT Patna B.Tech Mathematics & Computing - curriculum and syllabus",
+      "url": "https://academics.iitp.ac.in/revised_syllabus/syllabys/Math_B.Tech._Program_(M&C)_Done.pdf"
+    },
+    "CSE": {
+      "title": "IIT Patna B.Tech Computer Science & Engineering - curriculum and syllabus",
+      "url": "https://academics.iitp.ac.in/revised_syllabus/syllabys/CSE_B.Tech._Program_Done.pdf"
+    },
+    "AIDS": {
+      "title": "IIT Patna B.Tech AI & Data Science - curriculum and syllabus",
+      "url": "https://academics.iitp.ac.in/revised_syllabus/syllabys/CSE_AI&DS_B.Tech._Program_Done.pdf"
+    },
+    "ORD": {
+      "title": "IIT Patna B.Tech Ordinances and Regulations (cover says: applicable for 2015 batch onwards)",
+      "url": "https://academics.iitp.ac.in/images/regulation/B.Tech_Ordinance_2019_onwards.pdf"
+    }
+  }
+}
