@@ -124,7 +124,8 @@
       "recommended_background": [],
       "overlaps_with": [
         {"course": "CS3103", "evidence": "both cover supervised learning, overfitting, regression, classification, k-means and KNN"},
-        {"course": "CS2207", "evidence": "both cover distributions, linear regression, KNN and k-means"}
+        {"course": "CS2207", "evidence": "both cover distributions, linear regression, KNN and k-means"},
+        {"course": "CS2103", "evidence": "both introduce supervised/unsupervised learning and CNNs"}
       ],
       "skills": ["statistical visualization and evaluation of data", "probability distributions and distribution fitting", "linear regression and model fitting", "optimization tools", "supervised learning and overfitting", "neural networks, deep learning and CNNs", "k-means clustering and k-nearest neighbours"],
       "source": [
