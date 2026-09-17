@@ -1,0 +1,29 @@
+{
+  "_note": "Buddy policy, NOT institute data. These are our own choices about how to read evidence; change them here, not in code.",
+  "trust_rank": {"high": 3, "medium_high": 2, "low": 1},
+  "skill_levels": {
+    "graded": {"gap_max_grade_point": 6, "strength_min_grade_point": 8},
+    "tested": {"gap_below_percent": 60, "strength_min_percent": 70}
+  },
+  "self_declared": {
+    "treated_as": "strength_claim",
+    "can_close_gap": false,
+    "can_skip_course": false,
+    "_why": "A self-declared skill statement is read as the student claiming strength. On its own it only makes the skill 'unverified'; it never overrides graded or tested evidence."
+  },
+  "skill_keywords": {
+    "_how": "lower-case substrings matched against each course's 'skills' list, to decide which course covers which skill",
+    "linear algebra": ["linear algebra", "vector spaces", "matrix", "eigen", "singular value"],
+    "probability and statistics": ["probability", "statistic", "hypothesis", "distribution"],
+    "python": ["python"],
+    "programming fundamentals and data structures": ["programming", "linked lists", "trees and traversals"],
+    "machine learning": ["learning", "classification", "clustering", "neural", "network", "cnn", "k-means"]
+  },
+  "goal_skills": {
+    "_how": "if any 'match' phrase appears as a whole word in the student's goal text (case-insensitive), the goal needs these skills",
+    "ml": {
+      "match": ["ml", "machine learning"],
+      "needs": ["machine learning", "linear algebra", "probability and statistics", "python"]
+    }
+  }
+}
