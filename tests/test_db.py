@@ -1,18 +1,4 @@
-import pytest
-
 from buddy import db
-from buddy.kb import load_kb
-
-
-@pytest.fixture
-def kb():
-    return load_kb()
-
-
-@pytest.fixture
-def conn(kb, tmp_path):
-    """A fresh seeded DB in a temp folder (the real data/buddy.db is never touched)."""
-    return db.open_db(kb, tmp_path / "test.db")
 
 
 def test_seed_reads_the_profile(conn):
