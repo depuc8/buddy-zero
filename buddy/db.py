@@ -1,0 +1,133 @@
+"""Long-term memory in SQLite (data/buddy.db).
+
+The KB stays in the JSON files (read-only institute data). This database holds
+only what we remember about the student: profile facts with source and trust,
+conversation turns, a rolling summary, saved plans, and the LLM response cache.
+"""
+import json
+import sqlite3
+
+from buddy.kb import DATA_DIR
+
+DB_PATH = DATA_DIR / "buddy.db"
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS students (
+    id TEXT PRIMARY KEY, name TEXT, programme TEXT, department TEXT,
+    cpi REAL, cpi_after_sem INTEGER, credits_completed REAL, cpi_source TEXT, cpi_trust TEXT,
+    semesters_completed TEXT, planning_semesters TEXT, all_first_year_passed INTEGER
+);
+CREATE TABLE IF NOT EXISTS completed_courses (
+    student_id TEXT, code TEXT, semester INTEGER, grade TEXT, source TEXT, trust TEXT
+);
+CREATE TABLE IF NOT EXISTS facts (
+    id INTEGER PRIMARY KEY, student_id TEXT,
+    kind TEXT,            -- skill | goal | preference | request | constraint
+    subject TEXT,         -- e.g. 'linear algebra' for a skill fact
+    value TEXT, source TEXT, trust TEXT, date TEXT,
+    origin TEXT           -- seed | chat
+);
+CREATE TABLE IF NOT EXISTS turns (
+    id INTEGER PRIMARY KEY, student_id TEXT, session INTEGER,
+    role TEXT, text TEXT, intent TEXT, created_at TEXT
+);
+CREATE TABLE IF NOT EXISTS summary (
+    student_id TEXT PRIMARY KEY, text TEXT, updated_at TEXT
+);
+CREATE TABLE IF NOT EXISTS plans (
+    id INTEGER PRIMARY KEY, student_id TEXT, input_hash TEXT,
+    plan_json TEXT, checks_json TEXT, created_at TEXT, is_current INTEGER
+);
+CREATE TABLE IF NOT EXISTS llm_cache (
+    key TEXT PRIMARY KEY, model TEXT, response_json TEXT, created_at TEXT
+);
+"""
+
+# Tables wiped by reset. llm_cache is kept: cached replies are not student state.
+STUDENT_TABLES = ["students", "completed_courses", "facts", "turns", "summary", "plans"]
+
+
+def trust_for(source, kb):
+    """Trust is assigned by code from trust_policy, never by the LLM."""
+    return kb["profile"]["trust_policy"][source]["trust"]
+
+
+def connect(path=DB_PATH):
+    conn = sqlite3.connect(path)
+    conn.row_factory = sqlite3.Row
+    conn.executescript(SCHEMA)
+    return conn
+
+
+def open_db(kb, path=DB_PATH):
+    """Open the DB at startup; seed it from the JSON if it is empty."""
+    conn = connect(path)
+    if conn.execute("SELECT COUNT(*) FROM students").fetchone()[0] == 0:
+        seed(conn, kb)
+    return conn
+
+
+def reset(conn, kb):
+    """Restore the original seed state."""
+    for table in STUDENT_TABLES:
+        conn.execute(f"DELETE FROM {table}")
+    seed(conn, kb)
+
+
+def seed(conn, kb):
+    p = kb["profile"]
+    s = p["student"]
+    sid = s["id"]
+    conn.execute(
+        "INSERT INTO students VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+        (sid, s["name"], s["programme"], s["department"],
+         s["cpi"]["value"], s["cpi"]["after_semester"], s["cpi"]["credits_completed"],
+         s["cpi"]["source"], trust_for(s["cpi"]["source"], kb),
+         json.dumps(s["semesters_completed"]), json.dumps(s["planning_for_semesters"]),
+         int(p["other_completed"]["all_first_year_passed"])))
+
+    for c in p["completed_courses"]:
+        conn.execute("INSERT INTO completed_courses VALUES (?,?,?,?,?,?)",
+                     (sid, c["code"], c["semester"], c["grade"], c["source"], trust_for(c["source"], kb)))
+
+    facts = []
+    for skill in p["skill_evidence"]:
+        for f in skill["facts"]:
+            facts.append(("skill", skill["skill"], f["value"], f["source"], f["date"]))
+    facts.append(("goal", "goal", p["goal"]["value"], p["goal"]["source"], None))
+    for pref in p["preferences"]:
+        facts.append(("preference", None, pref["value"], pref["source"], None))
+    facts.append(("request", None, p["request"]["text"], p["request"]["source"], None))
+    facts.append(("constraint", "committed_core", p["committed_core"]["note"],
+                  p["committed_core"]["source"], None))
+    for kind, subject, value, source, date in facts:
+        conn.execute(
+            "INSERT INTO facts (student_id, kind, subject, value, source, trust, date, origin) "
+            "VALUES (?,?,?,?,?,?,?, 'seed')",
+            (sid, kind, subject, value, source, trust_for(source, kb), date))
+    conn.commit()
+
+
+def load_student(conn, student_id):
+    """Everything the planner knows about a student, read from memory (not the JSON)."""
+    row = conn.execute("SELECT * FROM students WHERE id = ?", (student_id,)).fetchone()
+    if row is None:
+        return None
+    completed = conn.execute(
+        "SELECT code, semester, grade, source, trust FROM completed_courses "
+        "WHERE student_id = ? ORDER BY semester, code", (student_id,)).fetchall()
+    facts = conn.execute(
+        "SELECT kind, subject, value, source, trust, date, origin FROM facts "
+        "WHERE student_id = ? ORDER BY id", (student_id,)).fetchall()
+    return {
+        "id": row["id"], "name": row["name"], "programme": row["programme"],
+        "department": row["department"],
+        "cpi": {"value": row["cpi"], "after_semester": row["cpi_after_sem"],
+                "credits_completed": row["credits_completed"],
+                "source": row["cpi_source"], "trust": row["cpi_trust"]},
+        "semesters_completed": json.loads(row["semesters_completed"]),
+        "planning_for_semesters": json.loads(row["planning_semesters"]),
+        "all_first_year_passed": bool(row["all_first_year_passed"]),
+        "completed_courses": [dict(c) for c in completed],
+        "facts": [dict(f) for f in facts],
+    }
