@@ -131,3 +131,23 @@ def load_student(conn, student_id):
         "completed_courses": [dict(c) for c in completed],
         "facts": [dict(f) for f in facts],
     }
+
+
+def save_plan(conn, plan):
+    """Store the plan as the student's current plan, unless the same inputs are already current."""
+    sid = plan["student_id"]
+    cur = conn.execute("SELECT input_hash FROM plans WHERE student_id = ? AND is_current = 1", (sid,)).fetchone()
+    if cur and cur["input_hash"] == plan["input_hash"]:
+        return False
+    conn.execute("UPDATE plans SET is_current = 0 WHERE student_id = ?", (sid,))
+    conn.execute("INSERT INTO plans (student_id, input_hash, plan_json, checks_json, created_at, is_current) "
+                 "VALUES (?, ?, ?, ?, datetime('now'), 1)",
+                 (sid, plan["input_hash"], json.dumps(plan), json.dumps(plan["checks"])))
+    conn.commit()
+    return True
+
+
+def current_plan(conn, student_id):
+    row = conn.execute("SELECT plan_json FROM plans WHERE student_id = ? AND is_current = 1",
+                       (student_id,)).fetchone()
+    return json.loads(row["plan_json"]) if row else None

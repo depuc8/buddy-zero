@@ -1,0 +1,103 @@
+import json
+
+from buddy import db
+from buddy.explain import TEMPLATES
+from buddy.planner import plan_for
+from buddy.rules import check_plan, failed_ids, hard_ok
+
+
+def by_code(plan):
+    return {(i["code"], i["slot"]): i for i in plan["items"]}
+
+
+def test_s01_plan_passes_all_hard_rules(student, kb):
+    plan = plan_for(student, kb)
+    assert hard_ok(plan["checks"])
+    assert failed_ids(plan["checks"], "soft") == []
+
+
+def test_same_input_same_plan(student, kb):
+    a, b = plan_for(student, kb), plan_for(student, kb)
+    assert json.dumps(a, sort_keys=True) == json.dumps(b, sort_keys=True)
+    assert a["input_hash"] == b["input_hash"]
+
+
+def test_expected_s01_choices(student, kb):
+    plan = plan_for(student, kb)
+    slots = {(i["semester"], i["slot"]): i["code"] for i in plan["items"] if i["slot"] != "self-study"}
+    assert slots[(4, "IDE-I")] == "CS2207"
+    assert slots[(5, "IDE-II")] == "CS3106"
+    assert slots[(7, "IDE-III")] == "CS4113"
+    assert "AVOIDS_OVERLAP:MA2206" in by_code(plan)[("CS2207", "IDE-I")]["reasons"]
+    assert not any(i["slot"] == "overload" for i in plan["items"])
+
+
+def test_completed_and_unavailable_never_planned_for_credit(student, kb):
+    plan = plan_for(student, kb)
+    credit_codes = {i["code"] for i in plan["items"] if i["slot"] != "self-study"}
+    done = {c["code"] for c in student["completed_courses"]}
+    assert not credit_codes & done
+    assert "MA2203" not in credit_codes
+    assert {s["code"] for s in plan["skips"]} >= done
+    assert any(n["code"] == "MA2203" for n in plan["not_possible"])
+
+
+def test_self_study_revises_gaps_from_graded_course(student, kb):
+    plan = plan_for(student, kb)
+    study = [i for i in plan["items"] if i["slot"] == "self-study"]
+    assert [(i["code"], i["reasons"][0]) for i in study] == [
+        ("MA1101", "REVISES:linear algebra"), ("MA1201", "REVISES:probability and statistics")]
+    assert all("HOURS:3" in i["reasons"] for i in study)
+
+
+def test_cs3103_request_is_refused_with_reasons_and_options(student, kb):
+    plan = plan_for(student, kb)
+    req = plan["not_possible"][0]
+    assert (req["code"], req["semester"], req["requested"]) == ("CS3103", 4, True)
+    assert req["reasons"] == ["KB_NOT_OFFERED", "R4_OVERLOAD"]
+    assert req["alternatives"] == ["COVERED_BY:ME3101", "IF_SPI:9.82:5", "IF_SPI:8.62:7"]
+
+
+def test_what_if_cpi_8_1_unlocks_overload(student, kb):
+    plan = plan_for(student, kb, cpi=8.1)
+    assert hard_ok(plan["checks"])
+    over = [(i["semester"], i["code"]) for i in plan["items"] if i["slot"] == "overload"]
+    assert over == [(5, "CS3103"), (6, "CS3202")]
+    cs3103 = by_code(plan)[("CS3103", "overload")]
+    assert {"REQUESTED", "OVERLAPS:ME3101", "ALSO_OFFERED:7", "WEAK_BACKGROUND:MA1201"} <= set(cs3103["reasons"])
+    assert {"code": "CS2103", "title": "Artificial Intelligence Concepts",
+            "reasons": ["REPEATS:ME3101"]} in plan["skips"]
+    assert failed_ids(plan["checks"], "soft") == ["R6_COURSE_COUNT"]
+    assert plan["unlock"] == []
+
+
+def test_plan_changes_when_policy_changes(student, kb):
+    kb["policy"]["skill_levels"]["graded"]["gap_max_grade_point"] = 4   # CD and CC are no longer gaps
+    plan = plan_for(student, kb)
+    # Graded (high trust) now says "ok" for both, and it outranks the 45% quiz.
+    assert plan["diagnosis"]["gaps"] == []
+    assert not any(i["slot"] == "self-study" for i in plan["items"])
+
+
+def test_every_reason_code_has_a_template(student, kb):
+    for cpi in (None, 8.1):
+        plan = plan_for(student, kb, cpi)
+        for entry in plan["items"] + plan["skips"]:
+            for r in entry["reasons"]:
+                assert r.split(":")[0] in TEMPLATES, r
+        for n in plan["not_possible"]:
+            for r in n["alternatives"]:
+                assert r.split(":")[0] in TEMPLATES, r
+
+
+def test_items_cite_sources_and_recheck_clean(student, kb):
+    plan = plan_for(student, kb)
+    assert all(i["sources"] for i in plan["items"])
+    assert hard_ok(check_plan(plan["items"], student, kb, 7.42))
+
+
+def test_saved_plan_is_reused_for_same_inputs(conn, student, kb):
+    plan = plan_for(student, kb)
+    assert db.save_plan(conn, plan) is True
+    assert db.save_plan(conn, plan) is False
+    assert db.current_plan(conn, "S01")["items"] == plan["items"]

@@ -19,6 +19,12 @@
     "programming fundamentals and data structures": ["programming", "linked lists", "trees and traversals"],
     "machine learning": ["learning", "classification", "clustering", "neural", "network", "cnn", "k-means"]
   },
+  "selection_weights": {
+    "_how": "score for choosing between courses for the same slot: weight x number of matches; highest score wins, ties by course code",
+    "closes_gap": 2,
+    "goal_skill": 1,
+    "overlap": -1
+  },
   "goal_skills": {
     "_how": "if any 'match' phrase appears as a whole word in the student's goal text (case-insensitive), the goal needs these skills",
     "ml": {

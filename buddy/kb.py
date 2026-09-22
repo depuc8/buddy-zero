@@ -160,6 +160,9 @@ def check_policy(kb, errors):
         for s in goal["needs"]:
             if s not in pol["skill_keywords"]:
                 errors.append(f"policy: goal needs {s!r} but it has no skill_keywords")
+    for w in ("closes_gap", "goal_skill", "overlap"):
+        if not isinstance(pol["selection_weights"].get(w), (int, float)):
+            errors.append(f"policy: selection_weights.{w} must be a number")
     lv = pol["skill_levels"]
     if lv["graded"]["gap_max_grade_point"] >= lv["graded"]["strength_min_grade_point"]:
         errors.append("policy: graded gap threshold must be below the strength threshold")
