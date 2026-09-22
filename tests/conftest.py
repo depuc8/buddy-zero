@@ -23,3 +23,14 @@ def conn(kb, tmp_path):
 @pytest.fixture
 def student(conn):
     return db.load_student(conn, "S01")
+
+
+@pytest.fixture(autouse=True)
+def no_network(monkeypatch):
+    """No test may reach a real model: clear the LLM env vars and block completion()."""
+    for var in ("LLM_MODEL", "LLM_API_KEY", "LLM_API_BASE"):
+        monkeypatch.delenv(var, raising=False)
+
+    def blocked(**kwargs):
+        pytest.fail("a test tried to call the real LLM")   # BaseException: the wrapper cannot swallow it
+    monkeypatch.setattr("buddy.llm.completion", blocked)

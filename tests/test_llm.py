@@ -1,0 +1,126 @@
+"""The LLM wrapper survives rate limits, timeouts and broken JSON. All mocked, no network."""
+import json
+from types import SimpleNamespace
+
+import litellm
+import pytest
+
+from buddy import llm as llm_module
+from buddy.llm import LLM, parse_json, unknown_codes
+
+MSGS = [{"role": "user", "content": "hi"}]
+
+
+def reply(text, p=10, c=5):
+    return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content=text))],
+                           usage=SimpleNamespace(prompt_tokens=p, completion_tokens=c))
+
+
+def script(monkeypatch, *steps):
+    """Make completion() play the given steps in order: an exception to raise or a text to return."""
+    calls = []
+
+    def fake(**kwargs):
+        calls.append(kwargs)
+        step = steps[len(calls) - 1]
+        if isinstance(step, Exception):
+            raise step
+        return reply(step)
+    monkeypatch.setattr(llm_module, "completion", fake)
+    return calls
+
+
+@pytest.fixture
+def client(monkeypatch, tmp_path, conn):
+    monkeypatch.setenv("LLM_MODEL", "openrouter/test/model:free")
+    monkeypatch.setenv("LLM_API_KEY", "sk-test")
+    c = LLM(conn=conn, log_path=tmp_path / "calls.jsonl")
+    c.sleeps = []
+    c.sleep = c.sleeps.append       # record backoff delays instead of waiting
+    return c
+
+
+def log_lines(client):
+    return [json.loads(line) for line in client.log_path.read_text().splitlines()]
+
+
+def rate_limit():
+    return litellm.RateLimitError("429 Too Many Requests", llm_provider="openrouter", model="m")
+
+
+def timeout():
+    return litellm.Timeout("timed out", model="m", llm_provider="openrouter")
+
+
+def test_429_is_retried_with_growing_backoff(client, monkeypatch):
+    calls = script(monkeypatch, rate_limit(), rate_limit(), "hello")
+    assert client.ask("side_question", MSGS) == "hello"
+    assert len(calls) == 3
+    assert len(client.sleeps) == 2 and client.sleeps[1] > client.sleeps[0]
+    rec = log_lines(client)[-1]
+    assert (rec["retries"], rec["outcome"], rec["total_tokens"]) == (2, "ok", 15)
+
+
+def test_timeout_is_retried_and_passes_explicit_timeout(client, monkeypatch):
+    calls = script(monkeypatch, timeout(), "hello")
+    assert client.ask("side_question", MSGS) == "hello"
+    assert calls[0]["timeout"] == llm_module.TIMEOUT_S
+    assert calls[0]["temperature"] == 0
+
+
+def test_all_retries_fail_returns_none_without_crashing(client, monkeypatch, capsys):
+    script(monkeypatch, *[rate_limit()] * llm_module.MAX_ATTEMPTS)
+    assert client.ask("explain", MSGS) is None
+    assert "using template text" in capsys.readouterr().out
+    assert log_lines(client)[-1]["outcome"].startswith("gave up")
+
+
+def test_auth_error_is_not_retried(client, monkeypatch):
+    calls = script(monkeypatch, litellm.AuthenticationError("bad key", llm_provider="openrouter", model="m"))
+    assert client.ask("explain", MSGS) is None
+    assert len(calls) == 1
+
+
+def test_json_in_code_fences_is_repaired(client, monkeypatch):
+    script(monkeypatch, 'Sure! ```json\n{"a": 1}\n``` hope that helps')
+    assert client.ask("intent", MSGS, want_json=True) == {"a": 1}
+
+
+def test_broken_json_is_re_asked_once(client, monkeypatch):
+    calls = script(monkeypatch, '{"a": 1,,', '{"a": 2}')
+    assert client.ask("intent", MSGS, want_json=True) == {"a": 2}
+    assert "not valid JSON" in calls[1]["messages"][-1]["content"]
+
+
+def test_broken_json_twice_falls_back(client, monkeypatch):
+    script(monkeypatch, "no json here", "still none")
+    assert client.ask("intent", MSGS, want_json=True) is None
+    assert log_lines(client)[-1]["outcome"].startswith("bad_json")
+
+
+def test_validator_rejects_unknown_course_code(client, monkeypatch):
+    script(monkeypatch, "Take CS9999 next.")
+    assert client.ask("side_question", MSGS, validate=lambda t: unknown_codes(t, {"CS2207"})) is None
+    assert "rejected" in log_lines(client)[-1]["outcome"]
+
+
+def test_cache_hit_skips_the_model(client, monkeypatch):
+    calls = script(monkeypatch, "hello")
+    assert client.ask("side_question", MSGS) == "hello"
+    assert client.ask("side_question", MSGS) == "hello"
+    assert len(calls) == 1
+    assert log_lines(client)[-1]["cache_hit"] is True
+    assert "1 cached" in client.summary()
+
+
+def test_no_key_means_offline(tmp_path, capsys):
+    c = LLM(log_path=tmp_path / "calls.jsonl")
+    assert c.ask("explain", MSGS) is None
+    assert "Offline mode (no LLM_API_KEY set)" in capsys.readouterr().out
+    assert c.summary().startswith("LLM: offline")
+
+
+def test_parse_json_and_unknown_codes():
+    assert parse_json('text {"x": [1]} more {"y": 2}') == ({"x": [1]}, None)
+    assert parse_json("")[0] is None
+    assert unknown_codes("CS2207 then CS9999 and ME3101", {"CS2207", "ME3101"}) == ["CS9999"]
