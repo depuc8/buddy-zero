@@ -2,8 +2,12 @@
 import argparse
 import sys
 
+from dotenv import load_dotenv
+
 from buddy import db
+from buddy.explain import llm_whys
 from buddy.kb import KBError, load_kb
+from buddy.llm import LLM
 from buddy.planner import plan_for
 from buddy.render import render_plan
 from buddy.rules import failed_ids, hard_ok
@@ -23,9 +27,12 @@ def cmd_plan(kb, args):
     if not hard_ok(plan["checks"]):
         # Never show an invalid plan. This means a planner bug, not a student problem.
         sys.exit(f"Planner produced an invalid plan (failed: {failed_ids(plan['checks'])}); not shown.")
-    print(render_plan(plan, student, kb))
+    llm = LLM(conn, offline=args.offline, show_context=args.show_context)
+    whys = llm_whys(plan, kb, student, llm)
+    print(render_plan(plan, student, kb, whys))
     if not plan["what_if"]:
         db.save_plan(conn, plan)
+    print("\n" + llm.summary())
 
 
 def cmd_reset(kb, args):
@@ -44,8 +51,12 @@ def main(argv=None):
     p = sub.add_parser("plan", help="print the profile, the multi-semester plan and the rule checks")
     p.add_argument("--student", default="S01")
     p.add_argument("--cpi", type=float, help="what-if: plan as if the CPI were this value")
+    for cmd in (p,):
+        cmd.add_argument("--offline", action="store_true", help="do not call the LLM; use templates")
+        cmd.add_argument("--show-context", action="store_true", help="print exactly what is sent to the LLM")
     sub.add_parser("reset", help="restore the database to the seed state")
     args = parser.parse_args(argv)
+    load_dotenv()          # LLM_MODEL / LLM_API_KEY / LLM_API_BASE from .env
 
     try:
         kb = load_kb()

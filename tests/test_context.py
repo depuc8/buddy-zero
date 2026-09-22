@@ -1,0 +1,78 @@
+"""What goes into each LLM call, and how LLM explanations are validated."""
+import json
+from types import SimpleNamespace
+
+import pytest
+
+from buddy import llm as llm_module
+from buddy.context import build_context
+from buddy.explain import item_key, llm_whys
+from buddy.llm import LLM
+from buddy.planner import plan_for
+
+
+@pytest.fixture
+def plan(student, kb):
+    return plan_for(student, kb)
+
+
+@pytest.fixture
+def online(monkeypatch, tmp_path, conn):
+    monkeypatch.setenv("LLM_MODEL", "openrouter/test/model:free")
+    monkeypatch.setenv("LLM_API_KEY", "sk-test")
+    return LLM(conn=conn, log_path=tmp_path / "calls.jsonl")
+
+
+def answer_with(monkeypatch, make_text):
+    def fake(**kwargs):
+        text = make_text(kwargs["messages"])
+        return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content=text))],
+                               usage=SimpleNamespace(prompt_tokens=100, completion_tokens=50))
+    monkeypatch.setattr(llm_module, "completion", fake)
+
+
+def keys_of(plan):
+    return [item_key(e) for e in plan["items"]] + \
+           [item_key(n) for n in plan["not_possible"] if n.get("requested")]
+
+
+def test_explain_context_is_scoped(plan):
+    msgs = build_context("explain", rows=[{"key": "k", "code": "CS2207"}], diag=plan["diagnosis"])
+    text = json.dumps(msgs)
+    assert "Numerical Linear Algebra" not in text      # no other KB courses
+    assert '"grade"' not in text                       # no raw grade records
+    assert "linear algebra" in text and "graded (trust high)" in text
+
+
+def test_intent_context_has_no_profile(kb):
+    text = json.dumps(build_context("intent", kb=kb, message="hi", turns=[]))
+    assert "CS3103" in text and "Machine Learning" in text   # code -> title map
+    assert "7.42" not in text and "Rohan" not in text
+
+
+def test_side_question_context_has_plan_and_summary(plan):
+    msgs = build_context("side_question", plan=plan, diag=plan["diagnosis"], question="what's backprop?",
+                         summary="asked for CS3103 in Sem 4: refused", turns=[])
+    text = msgs[1]["content"]
+    assert "CS2207 Introduction to Data Science (Sem 4, IDE-I)" in text
+    assert "refused" in text and "<student_message>what's backprop?</student_message>" in text
+
+
+def test_good_llm_explanations_are_used(plan, student, kb, online, monkeypatch):
+    answer_with(monkeypatch, lambda m: json.dumps({k: f"Nice reason for {k.split('@')[0]}." for k in keys_of(plan)}))
+    whys = llm_whys(plan, kb, student, online)
+    assert whys[item_key(plan["items"][0])] == f"Nice reason for {plan['items'][0]['code']}."
+
+
+def test_explanation_with_invented_code_falls_back(plan, student, kb, online, monkeypatch):
+    answer_with(monkeypatch, lambda m: json.dumps({k: "Also take CS9999." for k in keys_of(plan)}))
+    assert llm_whys(plan, kb, student, online) == {}
+
+
+def test_explanation_missing_a_key_falls_back(plan, student, kb, online, monkeypatch):
+    answer_with(monkeypatch, lambda m: json.dumps({keys_of(plan)[0]: "only one"}))
+    assert llm_whys(plan, kb, student, online) == {}
+
+
+def test_offline_gives_templates(plan, student, kb, tmp_path):
+    assert llm_whys(plan, kb, student, LLM(offline=True, log_path=tmp_path / "x.jsonl")) == {}

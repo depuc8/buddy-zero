@@ -1,8 +1,14 @@
 """Turn reason codes into plain English.
 
 The planner decides WHAT and attaches reason codes; this module only says WHY.
-The template text here is the deterministic fallback (and the offline mode).
+Templates are the deterministic version (and the fallback / offline mode);
+llm_whys() asks the LLM to rewrite them in a friendlier voice and validates it.
 """
+import re
+
+from buddy.context import build_context
+
+CODE_RE = re.compile(r"\b[A-Z]{2}\d{4}\b")
 
 # One sentence per reason code. Fields: {arg} (text after the colon), {code},
 # {semester}, {arg_title}, {arg_grade}, {code_grade}, {overlap}, {spi}, {spi_sem}.
@@ -80,3 +86,39 @@ def conflict_notice(skill):
                 f"for now, with self-study to close it.")
     return (f"Your evidence for {skill['skill']} disagrees; I go with the {skill['decided_by']} "
             f"result ({decider['value']}).")
+
+
+def item_key(entry):
+    """Stable id for a plan entry, used to match LLM explanations to entries."""
+    return f"{entry['code']}@{entry.get('semester')}:{entry.get('slot', 'not-possible')}"
+
+
+def explain_rows(entries, kb, student):
+    return [{"key": item_key(e), "code": e["code"], "title": e.get("title"), "semester": e.get("semester"),
+             "slot": e.get("slot", "not possible"),
+             "reasons": e.get("reasons", []) + e.get("alternatives", []),
+             "problems": e.get("problems", []),
+             "facts": template_why(e, kb, student, ("reasons", "alternatives"))} for e in entries]
+
+
+def llm_whys(plan, kb, student, llm):
+    """LLM text for the plan items and the student's refused request. {} = use templates.
+
+    Rejected (whole reply -> templates) if a key is missing or any text names a
+    course code that was not in what we sent.
+    """
+    entries = plan["items"] + [n for n in plan["not_possible"] if n.get("requested")]
+    rows = explain_rows(entries, kb, student)
+    messages = build_context("explain", rows=rows, diag=plan["diagnosis"])
+    allowed = set(CODE_RE.findall(messages[1]["content"]))
+    keys = [r["key"] for r in rows]
+
+    def validate(reply):
+        missing = [k for k in keys if not isinstance(reply.get(k), str) or not reply[k].strip()]
+        if missing:
+            return f"missing keys {missing}"
+        bad = sorted({c for k in keys for c in CODE_RE.findall(reply[k])} - allowed)
+        return f"unknown course codes {bad}" if bad else None
+
+    reply = llm.ask("explain", messages, want_json=True, validate=validate)
+    return {k: reply[k].strip() for k in keys} if reply else {}

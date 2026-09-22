@@ -1,12 +1,7 @@
 """Terminal output. Formatting only: no decisions are made here."""
-from buddy.explain import conflict_notice, template_why
+from buddy.explain import conflict_notice, item_key, template_why
 
 MARK = {"hard": "✘", "soft": "⚠", "info": "ℹ"}
-
-
-def item_key(entry):
-    """Stable id for a plan entry, used to match LLM explanations to items."""
-    return f"{entry['code']}@{entry.get('semester')}:{entry.get('slot', 'skip')}"
 
 
 def term(sem):
