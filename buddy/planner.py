@@ -241,7 +241,10 @@ def check_requests(requests, items, student, kb, cpi, unlock):
             continue
         entry["title"] = course["title"]
         slot = "core" if course["category"] == "me_core" else course["slot"].get("ide", "overload")
-        trial = [i for i in items if i["code"] != code] + [{"code": code, "semester": sem, "slot": slot}]
+        trial = [i for i in items if i["code"] != code]
+        if slot.startswith("IDE"):      # an IDE request replaces the IDE already in that slot
+            trial = [i for i in trial if not (i["slot"] == slot and i["semester"] == sem)]
+        trial.append({"code": code, "semester": sem, "slot": slot})
         for r in check_plan(trial, student, kb, cpi):
             mine = [p for p in r["problems"] if code in p]
             if mine and r["kind"] == "hard":
@@ -264,11 +267,14 @@ def input_hash(student, kb, cpi):
     return hashlib.sha256(json.dumps(data, sort_keys=True).encode()).hexdigest()[:16]
 
 
-def plan_for(student, kb, cpi=None):
-    """Diagnose, plan, then check. cpi=None uses the stored CPI; a number is a what-if."""
+def plan_for(student, kb, cpi=None, requests=None):
+    """Diagnose, plan, then check. cpi=None uses the stored CPI; a number is a what-if.
+
+    requests=None uses the requests stored in memory; chat passes its own to test one.
+    """
     cpi = student["cpi"]["value"] if cpi is None else cpi
     diag = diagnose(student, kb)
-    plan = make_plan(student, diag, kb, cpi, requests_from(student, kb))
+    plan = make_plan(student, diag, kb, cpi, requests_from(student, kb) if requests is None else requests)
     plan["diagnosis"] = diag
     plan["what_if"] = cpi != student["cpi"]["value"]
     plan["checks"] = check_plan(plan["items"], student, kb, cpi)

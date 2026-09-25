@@ -101,15 +101,14 @@ def explain_rows(entries, kb, student):
              "facts": template_why(e, kb, student, ("reasons", "alternatives"))} for e in entries]
 
 
-def llm_whys(plan, kb, student, llm):
-    """LLM text for the plan items and the student's refused request. {} = use templates.
+def explain_entries(entries, diag, kb, student, llm):
+    """LLM text for the given entries, as {key: text}. {} = use the templates.
 
-    Rejected (whole reply -> templates) if a key is missing or any text names a
-    course code that was not in what we sent.
+    The whole reply is rejected (-> templates) if a key is missing or any text
+    names a course code that was not in what we sent.
     """
-    entries = plan["items"] + [n for n in plan["not_possible"] if n.get("requested")]
     rows = explain_rows(entries, kb, student)
-    messages = build_context("explain", rows=rows, diag=plan["diagnosis"])
+    messages = build_context("explain", rows=rows, diag=diag)
     allowed = set(CODE_RE.findall(messages[1]["content"]))
     keys = [r["key"] for r in rows]
 
@@ -122,3 +121,9 @@ def llm_whys(plan, kb, student, llm):
 
     reply = llm.ask("explain", messages, want_json=True, validate=validate)
     return {k: reply[k].strip() for k in keys} if reply else {}
+
+
+def llm_whys(plan, kb, student, llm):
+    """Explain the plan items and the student's refused request."""
+    entries = plan["items"] + [n for n in plan["not_possible"] if n.get("requested")]
+    return explain_entries(entries, plan["diagnosis"], kb, student, llm)

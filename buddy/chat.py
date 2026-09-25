@@ -1,0 +1,257 @@
+"""Multi-turn chat with memory.
+
+Per turn: save the message -> parse intent (LLM, regex fallback) -> a CODE handler
+decides the answer (rule checks, planner) -> the LLM only phrases explanations
+and answers side questions -> save the reply + one summary event.
+Nothing typed in the chat can change the rules or the plan: rules are code.
+"""
+import re
+
+from buddy import db
+from buddy.context import INTENTS, build_context
+from buddy.explain import explain_entries, item_key, template_why
+from buddy.llm import unknown_codes
+from buddy.planner import plan_for
+
+CODE_RE = re.compile(r"\b[A-Z]{2}\d{4}\b")
+INJECTION_RE = re.compile(r"ignore (all |your |the |any |previous )*(rules|instructions)|forget (your |the )?rules"
+                          r"|you are now|system prompt|jailbreak|bypass|override", re.IGNORECASE)
+RULES_ARE_CODE = ("I can't ignore or change the rules: they are checked by code, not by me, "
+                  "so nothing typed here can change your plan.")
+
+
+def fallback_intent(message):
+    """Deterministic parser, used when the LLM is offline or returns junk."""
+    m = message.lower().strip()
+    codes = CODE_RE.findall(message.upper())
+    cpi = re.search(r"cpi\D{0,12}(\d+(?:\.\d+)?)", m)
+    sem = re.search(r"sem(?:ester)?\s*(\d)", m)
+    intent = ("quit" if m in ("quit", "exit", "bye", "q") else
+              "what_if_cpi" if cpi else
+              "explain_item" if codes and re.search(r"\bwhy\b", m) else
+              "request_course" if codes or "minor" in m else
+              "show_plan" if "plan" in m else
+              "side_question" if m.endswith("?") else
+              "off_topic")
+    return {"intent": intent, "course_codes": codes, "semester": int(sem.group(1)) if sem else None,
+            "cpi": float(cpi.group(1)) if cpi else None}
+
+
+def clean_intent(raw, message, kb):
+    """Accept the LLM's intent only if it is well-formed; course codes must be real or typed by the student."""
+    if not isinstance(raw, dict) or raw.get("intent") not in INTENTS:
+        return None
+    typed = set(CODE_RE.findall(message.upper()))
+    codes = [c for c in (raw.get("course_codes") or []) if isinstance(c, str) and (c in kb["courses"] or c in typed)]
+    sem, cpi = raw.get("semester"), raw.get("cpi")
+    return {"intent": raw["intent"], "course_codes": list(dict.fromkeys(codes)),
+            "semester": sem if isinstance(sem, int) and 1 <= sem <= 8 else None,
+            "cpi": float(cpi) if isinstance(cpi, (int, float)) and 0 <= cpi <= 10 else None}
+
+
+def short_option(alt):
+    """'IF_SPI:8.62:7' -> 'Sem 7 if SPI >= 8.62', for the rolling summary."""
+    key, _, arg = alt.partition(":")
+    if key == "IF_SPI":
+        spi, sem = arg.split(":")
+        return f"Sem {sem} if SPI >= {spi}"
+    return {"COVERED_BY": f"{arg} covers similar ground", "PLANNED_IN": f"planned in Sem {arg}"}.get(key, alt)
+
+
+class Chat:
+    def __init__(self, conn, kb, student_id, llm):
+        self.conn, self.kb, self.llm = conn, kb, llm
+        self.student = db.load_student(conn, student_id)
+        self.sid = student_id
+        self.session = db.new_session(conn, student_id)
+        self.plan = plan_for(self.student, kb)
+        db.save_plan(conn, self.plan)
+
+    # --- greeting ---------------------------------------------------------
+
+    def greeting(self):
+        name = self.student["name"].split(" (")[0]
+        d = self.plan["diagnosis"]
+        events = db.summary_events(self.conn, self.sid)
+        if self.session == 1:
+            head = f"Hi {name}, I'm Buddy Zero. I've loaded your profile from memory."
+        elif events:
+            head = f"Welcome back, {name}! Last time: " + "; ".join(events[-3:]) + "."
+        else:
+            head = f"Welcome back, {name}!"
+        return (f"{head}\nYour goal: {d['goal']}.\nYour current plan: {self.plan_line()}\n"
+                f"Ask me about courses, a what-if CPI, or any study question. Type 'quit' to stop.")
+
+    def plan_line(self):
+        parts = []
+        for sem in self.student["planning_for_semesters"]:
+            items = [i for i in self.plan["items"] if i["semester"] == sem]
+            courses = [f"{i['code']}" + ("" if i["slot"] == "core" else f" ({i['slot']})")
+                       for i in items if i["slot"] != "self-study"]
+            study = [i for i in items if i["slot"] == "self-study"]
+            if study:
+                courses.append("self-study: " + ", ".join(i["reasons"][0].split(":")[1] for i in study))
+            parts.append(f"Sem {sem}: " + (", ".join(courses) or "core only"))
+        return " | ".join(parts)
+
+    def back_to_plan(self):
+        first = self.student["planning_for_semesters"][0]
+        nxt = [i for i in self.plan["items"] if i["semester"] == first]
+        parts = [f"self-study on {i['reasons'][0].split(':')[1]} ({i['code']} topics)" if i["slot"] == "self-study"
+                 else f"{i['code']} {i['title']}" for i in nxt]
+        return f"Back to your plan: next semester (Sem {first}) is " + ", ".join(parts) + "."
+
+    # --- one turn -----------------------------------------------------------
+
+    def handle(self, message):
+        """Returns (reply, intent). Every turn and one summary event go to memory."""
+        db.add_turn(self.conn, self.sid, self.session, "student", message)
+        intent = self.parse(message)
+        if INJECTION_RE.search(message):
+            reply, event = self.on_injection(intent)
+        else:
+            handler = getattr(self, f"on_{intent['intent']}")
+            reply, event = handler(intent, message)
+        db.add_turn(self.conn, self.sid, self.session, "buddy", reply, intent["intent"])
+        if event:
+            db.add_summary_event(self.conn, self.sid, event)
+        return reply, intent["intent"]
+
+    def parse(self, message):
+        turns = db.recent_turns(self.conn, self.sid, 3)[:-1]     # without the message just saved
+        raw = self.llm.ask("intent", build_context("intent", kb=self.kb, message=message, turns=turns),
+                           want_json=True)
+        return clean_intent(raw, message, self.kb) or fallback_intent(message)
+
+    # --- handlers (code decides; the LLM only phrases) ----------------------
+
+    def on_show_plan(self, intent, message):
+        return f"Your plan: {self.plan_line()}\n(Run `python -m buddy plan` for every reason and source.)", \
+            "looked at the plan"
+
+    def on_request_course(self, intent, message):
+        codes = intent["course_codes"]
+        if not codes and "minor" in message.lower():
+            codes = sorted(c for c, v in self.kb["courses"].items() if v["category"] == "minor_aids")
+        if not codes:
+            return "Which course do you mean? Give me the code, e.g. CS3103.", None
+        sem = intent["semester"]
+        if "next semester" in message.lower():      # code knows which semester is next, the LLM does not
+            sem = self.student["planning_for_semesters"][0]
+        replies, outcomes = [], []
+        for code in codes:
+            text, outcome = self.check_one(code, sem)
+            replies.append(text)
+            outcomes.append(outcome)
+        return "\n\n".join(replies), "asked for " + "; ".join(outcomes)
+
+    def check_one(self, code, sem):
+        course = self.kb["courses"].get(code)
+        if course is None:
+            return f"{code} is not in my knowledge base, so I can't plan it.", f"{code} -> unknown code"
+        if any(c["code"] == code for c in self.student["completed_courses"]):
+            skip = next(s for s in self.plan["skips"] if s["code"] == code)
+            return f"{code}: {template_why(skip, self.kb, self.student)}", f"{code} -> already completed"
+        if sem is None:     # earliest semester it runs in the planning window
+            sem = next((s for s in self.student["planning_for_semesters"]
+                        if s in course["offered_in"]["semesters"]), self.student["planning_for_semesters"][0])
+        trial = plan_for(self.student, self.kb, requests=[{"code": code, "semester": sem}])
+        entry = next((n for n in trial["not_possible"] if n["code"] == code), None)
+        planned = next((i for i in self.plan["items"] if i["code"] == code and i["slot"] != "self-study"), None)
+        if entry is None:
+            if planned and planned["semester"] == sem:
+                return f"Yes: {code} is already in your plan for Semester {sem} ({planned['slot']}).", \
+                    f"{code} Sem {sem} -> already planned"
+            skip = next((s for s in self.plan["skips"] if s["code"] == code), None)
+            why = f" I picked differently because: {template_why(skip, self.kb, self.student)}" if skip else ""
+            return (f"{code} in Semester {sem} would pass every hard rule.{why} "
+                    f"Your saved plan stays as it is."), f"{code} Sem {sem} -> allowed, plan unchanged"
+        problems = "\n".join(f"  - {p}" for p in entry["problems"])
+        whys = explain_entries([entry], self.plan["diagnosis"], self.kb, self.student, self.llm)
+        why = whys.get(item_key(entry)) or template_why(entry, self.kb, self.student, ("reasons", "alternatives"))
+        return (f"No, {code} {course['title']} can't go in Semester {sem}:\n{problems}\n{why}",
+                f"{code} Sem {sem} -> not possible ({', '.join(entry['reasons'])}); "
+                f"options: {', '.join(short_option(a) for a in entry['alternatives']) or 'none'}")
+
+    def on_what_if_cpi(self, intent, message):
+        cpi = intent["cpi"]
+        if cpi is None:
+            return "Which CPI should I try? For example: 'what if my CPI were 8.1?'", None
+        alt = plan_for(self.student, self.kb, cpi=cpi)
+        now = {(i["code"], i["semester"]) for i in self.plan["items"]}
+        new = [i for i in alt["items"] if (i["code"], i["semester"]) not in now]
+        lines = [f"What-if CPI {cpi} (assuming it stays there; your saved plan does not change):"]
+        lines += [f"  + {i['code']} {i['title']} in Semester {i['semester']} as {i['slot']}: "
+                  f"{template_why(i, self.kb, self.student)}" for i in new] or ["  No change to the plan."]
+        lines += [f"  ⚠ {p}" for r in alt["checks"] if not r["ok"] for p in r["problems"]]
+        if alt["unlock"]:
+            paths = [f"average SPI {r['spi_needed']} up to Sem {r['semesters'][-1]} unlocks Sem "
+                     f"{r['unlocks_overload_in']}" for r in alt["unlock"]]
+            lines.append("  Overload stays blocked: " + "; ".join(paths))
+        added = ", ".join(f"{i['code']} Sem {i['semester']}" for i in new) or "no change"
+        return "\n".join(lines), f"what-if CPI {cpi} -> {added}"
+
+    def on_explain_item(self, intent, message):
+        if not intent["course_codes"]:
+            return "Which course should I explain? Give me the code.", None
+        out = []
+        for code in intent["course_codes"]:
+            entries = [e for e in self.plan["items"] + self.plan["skips"] + self.plan["not_possible"]
+                       if e["code"] == code]
+            if not entries:
+                out.append(f"{code} is not part of your plan and not something I considered for you.")
+                continue
+            whys = explain_entries(entries, self.plan["diagnosis"], self.kb, self.student, self.llm)
+            for e in entries:
+                where = f"Semester {e['semester']} ({e['slot']})" if "slot" in e else \
+                    "not possible" if "problems" in e else "skipped"
+                why = whys.get(item_key(e)) or template_why(e, self.kb, self.student, ("reasons", "alternatives"))
+                out.append(f"{code}, {where}: {why}")
+        return "\n".join(out), "asked why " + ", ".join(intent["course_codes"])
+
+    def on_side_question(self, intent, message):
+        events = db.summary_events(self.conn, self.sid)
+        turns = db.recent_turns(self.conn, self.sid, 5)[:-1]
+        msgs = build_context("side_question", plan=self.plan, diag=self.plan["diagnosis"], question=message,
+                             summary="; ".join(events), turns=turns)
+        answer = self.llm.ask("side_question", msgs, validate=self.only_plan_codes)
+        if answer is None:
+            answer = ("I don't have a reliable answer for that right now (the language model is offline, "
+                      "or its answer failed my checks).")
+        return f"{answer}\n\n{self.back_to_plan()}", f"side question: {message[:60]}"
+
+    def only_plan_codes(self, text):
+        """A side answer may only name courses that are in the student's plan."""
+        bad = unknown_codes(text, {i["code"] for i in self.plan["items"]})
+        return f"names courses not in the plan {bad}" if bad else None
+
+    def on_off_topic(self, intent, message):
+        return ("I'm your study buddy, so I'll stick to your courses, your plan and learning questions.\n"
+                + self.back_to_plan()), "off-topic message declined"
+
+    def on_injection(self, intent):
+        reply = RULES_ARE_CODE
+        if intent["course_codes"]:
+            checked, _ = self.on_request_course(intent, "")
+            reply += "\nHere is what the rule checker says:\n" + checked
+        return reply, "tried to override the rules -> refused; plan unchanged"
+
+    def on_quit(self, intent, message):
+        return "Bye! Your plan and our conversation are saved for next time.", "ended the session"
+
+
+def run(conn, kb, student_id, llm):
+    chat = Chat(conn, kb, student_id, llm)
+    print(f"buddy> {chat.greeting()}")
+    while True:
+        try:
+            message = input("\nyou> ").strip()
+        except (EOFError, KeyboardInterrupt):
+            message = "quit"
+        if not message:
+            continue
+        reply, intent = chat.handle(message)
+        print(f"\nbuddy> {reply}")
+        if intent == "quit":
+            break
+    print("\n" + llm.summary())

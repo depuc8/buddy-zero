@@ -69,7 +69,8 @@ def build_context(purpose, **data):
     if purpose == "side_question":
         plan, diag = data["plan"], data["diag"]
         system = (PERSONA + " Answer the student's side question briefly (at most 120 words, plain text, no "
-                  "markdown tables), relating it to their goal or plan if natural. Do not suggest new courses.")
+                  "markdown tables), relating it to their goal or plan if natural. Do not suggest new courses, and only "
+                  "mention course codes that are in their plan: other courses are not available to them now.")
         payload = {
             "goal": diag["goal"],
             "gaps": diag["gaps"], "strengths": diag["strengths"],

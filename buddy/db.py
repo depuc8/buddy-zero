@@ -151,3 +151,37 @@ def current_plan(conn, student_id):
     row = conn.execute("SELECT plan_json FROM plans WHERE student_id = ? AND is_current = 1",
                        (student_id,)).fetchone()
     return json.loads(row["plan_json"]) if row else None
+
+
+# --- conversation memory -------------------------------------------------------
+
+SUMMARY_EVENTS = 8      # the rolling summary keeps the last N decisions/events
+
+
+def new_session(conn, student_id):
+    row = conn.execute("SELECT MAX(session) FROM turns WHERE student_id = ?", (student_id,)).fetchone()
+    return (row[0] or 0) + 1
+
+
+def add_turn(conn, student_id, session, role, text, intent=None):
+    conn.execute("INSERT INTO turns (student_id, session, role, text, intent, created_at) "
+                 "VALUES (?, ?, ?, ?, ?, datetime('now'))", (student_id, session, role, text, intent))
+    conn.commit()
+
+
+def recent_turns(conn, student_id, n):
+    rows = conn.execute("SELECT role, text, intent FROM turns WHERE student_id = ? ORDER BY id DESC LIMIT ?",
+                        (student_id, n)).fetchall()
+    return [dict(r) for r in reversed(rows)]
+
+
+def summary_events(conn, student_id):
+    row = conn.execute("SELECT text FROM summary WHERE student_id = ?", (student_id,)).fetchone()
+    return row["text"].split("\n") if row and row["text"] else []
+
+
+def add_summary_event(conn, student_id, event):
+    """The rolling summary is written by code: one line per handled turn, last N kept."""
+    events = (summary_events(conn, student_id) + [event])[-SUMMARY_EVENTS:]
+    conn.execute("INSERT OR REPLACE INTO summary VALUES (?, ?, datetime('now'))", (student_id, "\n".join(events)))
+    conn.commit()

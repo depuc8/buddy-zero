@@ -4,7 +4,7 @@ import sys
 
 from dotenv import load_dotenv
 
-from buddy import db
+from buddy import chat, db
 from buddy.explain import llm_whys
 from buddy.kb import KBError, load_kb
 from buddy.llm import LLM
@@ -35,6 +35,13 @@ def cmd_plan(kb, args):
     print("\n" + llm.summary())
 
 
+def cmd_chat(kb, args):
+    conn = db.open_db(kb)
+    load_student_or_exit(conn, args.student)
+    llm = LLM(conn, offline=args.offline, show_context=args.show_context)
+    chat.run(conn, kb, args.student, llm)
+
+
 def cmd_reset(kb, args):
     conn = db.open_db(kb)
     db.reset(conn, kb)
@@ -51,7 +58,9 @@ def main(argv=None):
     p = sub.add_parser("plan", help="print the profile, the multi-semester plan and the rule checks")
     p.add_argument("--student", default="S01")
     p.add_argument("--cpi", type=float, help="what-if: plan as if the CPI were this value")
-    for cmd in (p,):
+    c = sub.add_parser("chat", help="multi-turn chat with memory")
+    c.add_argument("--student", default="S01")
+    for cmd in (p, c):
         cmd.add_argument("--offline", action="store_true", help="do not call the LLM; use templates")
         cmd.add_argument("--show-context", action="store_true", help="print exactly what is sent to the LLM")
     sub.add_parser("reset", help="restore the database to the seed state")
@@ -63,7 +72,7 @@ def main(argv=None):
     except KBError as e:
         sys.exit(f"Cannot start: {e}")
 
-    {"plan": cmd_plan, "reset": cmd_reset}[args.command](kb, args)
+    {"plan": cmd_plan, "chat": cmd_chat, "reset": cmd_reset}[args.command](kb, args)
 
 
 if __name__ == "__main__":
