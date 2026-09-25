@@ -9,13 +9,15 @@ import re
 from buddy.context import build_context
 
 CODE_RE = re.compile(r"\b[A-Z]{2}\d{4}\b")
+CLOSES_WORDS = re.compile(r"\b(clos|fill)(es|s|ed|ing)?\b[^.]{0,60}\bgaps?\b", re.IGNORECASE)   # "closes ... gap"
 
 # One sentence per reason code. Fields: {arg} (text after the colon), {code},
 # {semester}, {arg_title}, {arg_grade}, {code_grade}, {overlap}, {spi}, {spi_sem}.
 TEMPLATES = {
     "CORE": "Compulsory Mechanical core course in Semester {semester}.",
     "UNLOCKS": "It is the official prerequisite for {arg_title}.",
-    "CLOSES_GAP": "It covers {arg}, one of your gaps.",
+    "CLOSES_GAP": "It covers {arg} in depth, one of your gaps.",
+    "HELPS_WITH_GAP": "It touches on {arg}, one of your gaps, so it helps with it a little.",
     "GOAL": "It builds {arg}, which your ML goal needs.",
     "ONLY_OPTION": "It is the only {arg} course in the knowledge base for this semester.",
     "AVOIDS_OVERLAP": "Chosen instead of {arg}, which mostly repeats a core course you take anyway.",
@@ -29,6 +31,7 @@ TEMPLATES = {
     "CONFLICT": "You said you are strong in {arg}, but your {code} grade ({code_grade}) counts for more, "
                 "so the plan treats it as a gap.",
     "COMPLETED": "Already completed (grade {arg}), so it is not planned again.",
+    "REVISED_IN_SELF_STUDY": "Not re-registered (already passed); revision is in self-study below.",
     "REPEATS": "Skipped: it repeats {arg_title}, which is already in your path.",
     "CHOSEN_INSTEAD": "{arg} fills this slot instead.",
     "NO_FREE_OVERLOAD_SEMESTER": "No semester left with a free overload place.",
@@ -97,7 +100,7 @@ def explain_rows(entries, kb, student):
     return [{"key": item_key(e), "code": e["code"], "title": e.get("title"), "semester": e.get("semester"),
              "slot": e.get("slot", "not possible"),
              "reasons": e.get("reasons", []) + e.get("alternatives", []),
-             "problems": e.get("problems", []),
+             "problems": e.get("problems", []), "topics": e.get("topics", []),
              "facts": template_why(e, kb, student, ("reasons", "alternatives"))} for e in entries]
 
 
@@ -117,7 +120,11 @@ def explain_entries(entries, diag, kb, student, llm):
         if missing:
             return f"missing keys {missing}"
         bad = sorted({c for k in keys for c in CODE_RE.findall(reply[k])} - allowed)
-        return f"unknown course codes {bad}" if bad else None
+        if bad:
+            return f"unknown course codes {bad}"
+        overclaims = [r["key"] for r in rows if not any(x.startswith("CLOSES_GAP") for x in r["reasons"])
+                      and CLOSES_WORDS.search(reply[r["key"]])]
+        return f"says 'closes' for a course that only helps: {overclaims}" if overclaims else None
 
     reply = llm.ask("explain", messages, want_json=True, validate=validate)
     return {k: reply[k].strip() for k in keys} if reply else {}

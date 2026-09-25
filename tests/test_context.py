@@ -76,3 +76,10 @@ def test_explanation_missing_a_key_falls_back(plan, student, kb, online, monkeyp
 
 def test_offline_gives_templates(plan, student, kb, tmp_path):
     assert llm_whys(plan, kb, student, LLM(offline=True, log_path=tmp_path / "x.jsonl")) == {}
+
+
+def test_llm_saying_closes_for_a_helps_only_course_falls_back(plan, student, kb, online, monkeypatch):
+    def text(k):
+        return "This closes your probability gap." if k.startswith("ME2204") else f"Fine reason for {k[:6]}."
+    answer_with(monkeypatch, lambda m: json.dumps({k: text(k) for k in keys_of(plan)}))
+    assert llm_whys(plan, kb, student, online) == {}

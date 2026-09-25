@@ -26,7 +26,7 @@ LOG_PATH = Path(__file__).resolve().parent.parent / "logs" / "llm_calls.jsonl"
 TIMEOUT_S = 60
 MAX_ATTEMPTS = 4
 BACKOFF_BASE_S = 2.0
-PARAMS = {"temperature": 0, "max_tokens": 1200}
+PARAMS = {"temperature": 0, "max_tokens": 3000}   # room for reasoning tokens + the JSON
 RETRYABLE = (litellm.RateLimitError, litellm.Timeout, litellm.APIConnectionError,
              litellm.ServiceUnavailableError, litellm.InternalServerError)
 CODE_RE = re.compile(r"\b[A-Z]{2}\d{4}\b")

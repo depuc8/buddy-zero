@@ -41,7 +41,7 @@ Approximate tokens per call, from `logs/llm_calls.jsonl`:
 
 | Call | Prompt | Completion |
 |---|---|---|
-| `explain` (whole plan, one call) | ~1,550 | ~1,000 |
+| `explain` (whole plan, one call) | ~1,700 | ~1,700 |
 | `intent` (each chat message) | ~600-750 | ~100-250 |
 | `side_question` | ~400-650 | ~200-300 |
 

@@ -18,10 +18,14 @@ SLOT_ORDER = {"core": 0, "IDE-I": 1, "IDE-II": 1, "IDE-III": 1, "overload": 2, "
 
 # --- small helpers -------------------------------------------------------------
 
-def covers(course, skill, kb):
-    """Does any syllabus topic of the course match the policy keywords for this skill?"""
+def matching_topics(course, skill, kb):
+    """The course's syllabus topics that match the policy keywords for this skill."""
     words = kb["policy"]["skill_keywords"][skill]
-    return any(w in topic.lower() for topic in course["skills"] for w in words)
+    return [topic for topic in course["skills"] if any(w in topic.lower() for w in words)]
+
+
+def covers(course, skill, kb):
+    return bool(matching_topics(course, skill, kb))
 
 
 def overlaps(code, kb):
@@ -43,17 +47,25 @@ def new_item(code, semester, slot, kb, reasons):
 
 
 def skill_reasons(course, diag, kb):
-    reasons = [f"CLOSES_GAP:{s}" for s in diag["gaps"] if covers(course, s, kb)]
+    """CLOSES_GAP needs enough matching topics (policy gap_match); one weak match only HELPS_WITH_GAP."""
+    need = kb["policy"]["gap_match"]["closes_min_topics"]
+    reasons = []
+    for s in diag["gaps"]:
+        n = len(matching_topics(course, s, kb))
+        if n >= need:
+            reasons.append(f"CLOSES_GAP:{s}")
+        elif n > 0:
+            reasons.append(f"HELPS_WITH_GAP:{s}")
     reasons += [f"GOAL:{s}" for s in diag["goal_needs"] if s not in diag["gaps"] and covers(course, s, kb)]
     return reasons
 
 
 def score(course, diag, kb, fixed):
     w = kb["policy"]["selection_weights"]
-    reasons = skill_reasons(course, diag, kb)
-    gaps = sum(r.startswith("CLOSES_GAP") for r in reasons)
+    kinds = [r.split(":")[0] for r in skill_reasons(course, diag, kb)]
     clash = len(overlaps(course["code"], kb) & fixed)
-    return w["closes_gap"] * gaps + w["goal_skill"] * (len(reasons) - gaps) + w["overlap"] * clash
+    return (w["closes_gap"] * kinds.count("CLOSES_GAP") + w["helps_with_gap"] * kinds.count("HELPS_WITH_GAP")
+            + w["goal_skill"] * kinds.count("GOAL") + w["overlap"] * clash)
 
 
 def requests_from(student, kb):
@@ -179,7 +191,12 @@ def make_plan(student, diag, kb, cpi, requests):
             reasons.append(f"HOURS:{hours // len(diag['gaps'])}")
         if skill["status"] == "conflict":
             reasons.append(f"CONFLICT:{gap}")
-        items.append(new_item(codes[0], planning[0], "self-study", kb, reasons))
+        study = new_item(codes[0], planning[0], "self-study", kb, reasons)
+        study["topics"] = matching_topics(courses[codes[0]], gap, kb)    # exactly what to revise
+        items.append(study)
+        for s in skips:     # the passed course is not re-registered; its revision is self-study
+            if s["code"] == codes[0]:
+                s["reasons"] = ["REVISED_IN_SELF_STUDY"]
 
     # 6. Unavailable courses: mention only if they would have helped.
     for code in sorted(courses):

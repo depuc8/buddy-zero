@@ -41,7 +41,7 @@ def render_plan(plan, student, kb, whys=None):
     lines = render_profile(plan, student) + ["", "PLAN"]
     for sem in student["planning_for_semesters"]:
         lines.append(f"Semester {sem} ({term(sem)}), {plan['credits'][str(sem)]} credits in total")
-        sem_items = [i for i in plan["items"] if i["semester"] == sem]
+        sem_items = [i for i in plan["items"] if i["semester"] == sem and i["slot"] != "self-study"]
         if not any(i["slot"] != "core" for i in sem_items):
             lines.append("  (only core courses this semester; no IDE slot or overload)")
         for i in sem_items:
@@ -52,6 +52,18 @@ def render_plan(plan, student, kb, whys=None):
     lines += ["", "SKIPPED"]
     for s in plan["skips"]:
         lines.append(f"  {s['code']}  {s['title']}: {why(s)}")
+
+    study = [i for i in plan["items"] if i["slot"] == "self-study"]
+    if study:
+        lines += ["", "SELF-STUDY (no credit, not registered)"]
+    for i in study:
+        skill = i["reasons"][0].split(":", 1)[1]
+        hours = next((r.split(":")[1] for r in i["reasons"] if r.startswith("HOURS:")), None)
+        lines.append(f"  Self-study, Semester {i['semester']}: revise {i['code']} topics for {skill}"
+                     + (f" (about {hours} h/week)" if hours else ""))
+        lines += [f"      - {t}" for t in i["topics"]]
+        lines.append(f"      why: {why(i)}")
+        lines.append(f"      reasons: {', '.join(i['reasons'])} | sources: {', '.join(i['sources'])}")
 
     if plan["not_possible"]:
         lines += ["", "NOT POSSIBLE"]

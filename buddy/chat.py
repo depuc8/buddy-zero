@@ -149,9 +149,13 @@ class Chat:
         course = self.kb["courses"].get(code)
         if course is None:
             return f"{code} is not in my knowledge base, so I can't plan it.", f"{code} -> unknown code"
-        if any(c["code"] == code for c in self.student["completed_courses"]):
-            skip = next(s for s in self.plan["skips"] if s["code"] == code)
-            return f"{code}: {template_why(skip, self.kb, self.student)}", f"{code} -> already completed"
+        done = next((c for c in self.student["completed_courses"] if c["code"] == code), None)
+        if done:
+            text = f"{code}: already passed (grade {done['grade']}), so it is not re-registered."
+            study = next((i for i in self.plan["items"] if i["code"] == code and i["slot"] == "self-study"), None)
+            if study:
+                text += f" Your plan revises these topics from it in self-study: {'; '.join(study['topics'])}."
+            return text, f"{code} -> already completed"
         if sem is None:     # earliest semester it runs in the planning window
             sem = next((s for s in self.student["planning_for_semesters"]
                         if s in course["offered_in"]["semesters"]), self.student["planning_for_semesters"][0])

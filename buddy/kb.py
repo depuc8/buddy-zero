@@ -160,7 +160,9 @@ def check_policy(kb, errors):
         for s in goal["needs"]:
             if s not in pol["skill_keywords"]:
                 errors.append(f"policy: goal needs {s!r} but it has no skill_keywords")
-    for w in ("closes_gap", "goal_skill", "overlap"):
+    if not isinstance(pol["gap_match"].get("closes_min_topics"), int) or pol["gap_match"]["closes_min_topics"] < 1:
+        errors.append("policy: gap_match.closes_min_topics must be a whole number >= 1")
+    for w in ("closes_gap", "helps_with_gap", "goal_skill", "overlap"):
         if not isinstance(pol["selection_weights"].get(w), (int, float)):
             errors.append(f"policy: selection_weights.{w} must be a number")
     lv = pol["skill_levels"]

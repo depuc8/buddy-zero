@@ -14,14 +14,19 @@
   "skill_keywords": {
     "_how": "lower-case substrings matched against each course's 'skills' list, to decide which course covers which skill",
     "linear algebra": ["linear algebra", "vector spaces", "matrix", "eigen", "singular value"],
-    "probability and statistics": ["probability", "statistic", "hypothesis", "distribution"],
+    "probability and statistics": ["probability", "statistic", "hypothesis", "distribution", "expectation", "variance", "likelihood"],
     "python": ["python"],
     "programming fundamentals and data structures": ["programming", "linked lists", "trees and traversals"],
     "machine learning": ["learning", "classification", "clustering", "neural", "network", "cnn", "k-means"]
   },
+  "gap_match": {
+    "_how": "a course CLOSES a gap only if at least this many of its syllabus topics match the gap's keywords; fewer (but at least one) means it only HELPS WITH the gap",
+    "closes_min_topics": 2
+  },
   "selection_weights": {
     "_how": "score for choosing between courses for the same slot: weight x number of matches; highest score wins, ties by course code",
     "closes_gap": 2,
+    "helps_with_gap": 1,
     "goal_skill": 1,
     "overlap": -1
   },

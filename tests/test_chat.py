@@ -79,7 +79,8 @@ def test_what_if_shows_unlocked_overload_without_saving(chat, conn):
 
 def test_completed_course_request(chat):
     reply, _ = chat.handle("can I take MA1101 again?")
-    assert "Already completed (grade CD)" in reply
+    assert "already passed (grade CD), so it is not re-registered" in reply
+    assert "eigenvalues, eigenvectors and diagonalization" in reply
 
 
 def test_returning_student_is_greeted_from_memory(conn, kb, offline):

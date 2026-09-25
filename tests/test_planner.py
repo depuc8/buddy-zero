@@ -101,3 +101,39 @@ def test_saved_plan_is_reused_for_same_inputs(conn, student, kb):
     assert db.save_plan(conn, plan) is True
     assert db.save_plan(conn, plan) is False
     assert db.current_plan(conn, "S01")["items"] == plan["items"]
+
+
+def reasons_of(plan, code):
+    return next(i["reasons"] for i in plan["items"] if i["code"] == code and i["slot"] != "self-study")
+
+
+def test_one_weak_match_only_helps_with_a_gap(student, kb):
+    plan = plan_for(student, kb)
+    assert "CLOSES_GAP:probability and statistics" not in reasons_of(plan, "ME2204")
+    assert "HELPS_WITH_GAP:probability and statistics" in reasons_of(plan, "ME2204")
+    assert "HELPS_WITH_GAP:linear algebra" in reasons_of(plan, "ME3105")
+    assert "HELPS_WITH_GAP:probability and statistics" in reasons_of(plan, "CS4113")
+    assert "CLOSES_GAP:probability and statistics" in reasons_of(plan, "CS2207")   # 2+ matching topics
+
+
+def test_closes_threshold_comes_from_policy(student, kb):
+    kb["policy"]["gap_match"]["closes_min_topics"] = 1
+    assert "CLOSES_GAP:probability and statistics" in reasons_of(plan_for(student, kb), "ME2204")
+
+
+def test_helps_with_gap_template_never_says_closes(student, kb):
+    from buddy.explain import template_why
+    me2204 = next(i for i in plan_for(student, kb)["items"] if i["code"] == "ME2204")
+    text = template_why(me2204, kb, student)
+    assert "touches on probability and statistics" in text and "clos" not in text.lower()
+
+
+def test_self_study_lists_the_matching_syllabus_topics(student, kb):
+    plan = plan_for(student, kb)
+    study = {i["code"]: i["topics"] for i in plan["items"] if i["slot"] == "self-study"}
+    assert study["MA1101"] == ["vector spaces and linear transformations",
+                               "matrix algebra (rank, inverse, linear systems)",
+                               "eigenvalues, eigenvectors and diagonalization"]
+    assert "ordinary differential equations" not in study["MA1201"]
+    skip = next(s for s in plan["skips"] if s["code"] == "MA1101")
+    assert skip["reasons"] == ["REVISED_IN_SELF_STUDY"]
