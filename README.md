@@ -1,0 +1,86 @@
+# Buddy Zero
+
+A small learning buddy (terminal CLI) for one student at IIT Patna: **S01**, a fictional
+Mechanical B.Tech student who wants ML but has weak maths grades. Track: **Personalisation**.
+
+The plan is built and checked by code against real IIT Patna courses and rules; the LLM only
+parses chat messages, phrases the "why" for items the code already chose, and answers side questions.
+
+## Run
+
+Python 3.11+ (built and tested on 3.14).
+
+```bash
+python -m venv .venv && source .venv/bin/activate
+pip install -r requirements.txt
+cp .env.example .env            # then put your OpenRouter key in LLM_API_KEY
+
+python -m buddy plan --student S01      # profile + trust, gaps, Sem 4-7 plan, skips, rule checks, tokens
+python -m buddy chat --student S01      # multi-turn chat with memory
+```
+
+Other commands and flags:
+
+| Command | What it does |
+|---|---|
+| `python -m buddy reset` | restore the database to the seed state (keeps the LLM cache) |
+| `--cpi 8.1` (plan) | what-if: plan as if the CPI were 8.1; overload unlocks. Not saved |
+| `--show-context` (plan, chat) | print exactly what is sent to the LLM for every call |
+| `--offline` (plan, chat) | never call the LLM; template text only |
+| `python -m pytest` | run the tests (no network needed) |
+
+Without an `LLM_API_KEY` the buddy runs in offline mode and says so in one line.
+
+## Model
+
+Tuned and tested on **`openrouter/nvidia/nemotron-3-ultra-550b-a55b:free`** (the default in `.env.example`).
+All calls go through LiteLLM `completion()`; the model, key and endpoint come only from the env vars
+`LLM_MODEL`, `LLM_API_KEY` and `LLM_API_BASE` (optional). No embeddings are used.
+
+Approximate tokens per call, from `logs/llm_calls.jsonl`:
+
+| Call | Prompt | Completion |
+|---|---|---|
+| `explain` (whole plan, one call) | ~1,550 | ~1,000 |
+| `intent` (each chat message) | ~600-750 | ~100-250 |
+| `side_question` | ~400-650 | ~200-300 |
+
+Completion counts include the model's reasoning tokens. Cached repeats cost 0 tokens.
+
+## Where each kind of data lives
+
+| Data | Where | Notes |
+|---|---|---|
+| Courses (15) with credits, prerequisites, overlaps, skills, PDF page sources | `data/courses.json` | institute data, read-only |
+| Academic rules R1-R7 with params, CPI formula, semester credits | `data/rules.json` | institute data; the checker reads `params` from here |
+| Source PDFs (titles + URLs) | `data/sources.json` | every `src` key used in the other files |
+| Seed student profile with source of every fact, `trust_policy` | `data/student_profile.json` | seed only; copied into the DB at startup |
+| Buddy policy: gap thresholds, self-declared handling, skill keywords, selection weights | `data/policy.json` | our own choices, kept apart from institute data |
+| Long-term memory: profile facts (source + trust), completed courses, conversation turns, rolling summary, saved plans (with input hash), LLM response cache | `data/buddy.db` (SQLite) | created from the seed on first run; `reset` restores it |
+| LLM call log: time, purpose, tokens, latency, cache hit, retries, outcome | `logs/llm_calls.jsonl` | one JSON line per call |
+| Problem statements | `docs/` | |
+
+Keys starting with `_` in the JSON files are notes for humans; the loader drops them, so code never
+reads them and they never reach the LLM.
+
+## Code map
+
+| Module | Job |
+|---|---|
+| `buddy/kb.py` | load + validate the JSON files; refuse to start on bad data |
+| `buddy/db.py` | SQLite schema, seed, reset, memory helpers |
+| `buddy/profile.py` | trust resolution, conflicts, gaps, strengths (code, from `policy.json`) |
+| `buddy/cpi.py` | CPI formula and SPI needed to unlock overload |
+| `buddy/rules.py` | the plan checker: one function per rule (KB checks + R1-R7) |
+| `buddy/planner.py` | pure deterministic planner with reason codes and sources |
+| `buddy/explain.py` | reason-code templates + validated LLM explanations |
+| `buddy/context.py` | `build_context(purpose)`: exactly what each LLM call gets |
+| `buddy/llm.py` | the only LLM wrapper: retries, timeout, JSON repair, cache, log |
+| `buddy/chat.py` | chat loop: intents, handlers, side questions, injection refusal |
+| `buddy/render.py` | terminal output |
+
+## Changing a rule
+
+Rule numbers live in `data/rules.json` `params` (and `kind`). For example, set
+`R4_OVERLOAD.params.min_cpi` to `7.0` and run `python -m buddy plan`: overload unlocks with the real CPI
+of 7.42, and the plan and the rule checks change with no code edit.
