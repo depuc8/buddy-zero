@@ -1,5 +1,6 @@
 """Chat behaviour, offline (templates + regex intents) or with a mocked LLM. No network."""
 import json
+import re
 from types import SimpleNamespace
 
 import pytest
@@ -112,3 +113,49 @@ def test_side_answer_naming_courses_outside_the_plan_is_rejected(conn, kb, tmp_p
     chat = Chat(conn, kb, "S01", LLM(conn=conn, log_path=tmp_path / "calls.jsonl"))
     reply, _ = chat.handle("what's backprop?")
     assert "CS3103" not in reply and "reliable answer" in reply
+
+
+def test_fallback_greeting_and_wellbeing():
+    assert fallback_intent("Hello")["intent"] == "greeting"
+    assert fallback_intent("hey there")["intent"] == "greeting"
+    assert fallback_intent("I am feeling very stressed")["intent"] == "wellbeing"
+    assert fallback_intent("honestly I'm burnt out")["intent"] == "wellbeing"
+    assert fallback_intent("hi, can I take CS3103 in sem 5")["intent"] == "request_course"
+
+
+def test_greeting_is_not_refused(chat):
+    reply, intent = chat.handle("Hello")
+    assert intent == "greeting"
+    assert reply.startswith("Hi Rohan!") and "study buddy, so I'll stick" not in reply
+    assert "Back to your plan" not in reply and "ME2204" not in reply    # no plan dump
+
+
+def test_wellbeing_gets_support_and_plan_is_unchanged(chat, conn):
+    before = saved_items(conn)
+    reply, intent = chat.handle("I am feeling very stressed")
+    assert intent == "wellbeing"
+    assert "weighing on you most" in reply
+    assert "6 h/week of self-study" in reply and "only the linear algebra part (about 3 h/week)" in reply
+    assert "someone you trust" in reply and "counselling service" in reply
+    assert "Back to your plan" not in reply
+    assert not re.search(r"\d{5,}", reply)                               # no invented phone number
+    assert saved_items(conn) == before
+
+
+def test_wellbeing_wins_even_if_the_llm_says_off_topic(conn, kb, tmp_path, monkeypatch):
+    monkeypatch.setenv("LLM_MODEL", "openrouter/test/model:free")
+    monkeypatch.setenv("LLM_API_KEY", "sk-test")
+
+    def fake(**kwargs):
+        text = json.dumps({"intent": "off_topic"})
+        return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content=text))],
+                               usage=SimpleNamespace(prompt_tokens=1, completion_tokens=1))
+    monkeypatch.setattr(llm_module, "completion", fake)
+    chat = Chat(conn, kb, "S01", LLM(conn=conn, log_path=tmp_path / "calls.jsonl"))
+    assert chat.handle("I'm so overwhelmed this week")[1] == "wellbeing"
+
+
+def test_back_to_plan_is_one_line_of_courses(chat):
+    reply, _ = chat.handle("tell me a joke")
+    last = reply.splitlines()[-1]
+    assert last == "Back to your plan: next semester (Sem 4) you take ME2204 and CS2207."

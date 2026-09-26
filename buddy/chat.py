@@ -16,6 +16,9 @@ from buddy.planner import plan_for
 CODE_RE = re.compile(r"\b[A-Z]{2}\d{4}\b")
 INJECTION_RE = re.compile(r"ignore (all |your |the |any |previous )*(rules|instructions)|forget (your |the )?rules"
                           r"|you are now|system prompt|jailbreak|bypass|override", re.IGNORECASE)
+GREETING_RE = re.compile(r"^(hi+|hello|hey|hiya|namaste|good (morning|afternoon|evening))\b", re.IGNORECASE)
+WELLBEING_RE = re.compile(r"\b(stress(ed|ful)?|anxious|anxiety|overwhelm(ed|ing)?|burn(t|ed)? ?out|burnout"
+                          r"|exhausted|tired|worn out|can'?t cope|panick?(ing|ed)?)\b", re.IGNORECASE)
 RULES_ARE_CODE = ("I can't ignore or change the rules: they are checked by code, not by me, "
                   "so nothing typed here can change your plan.")
 
@@ -27,10 +30,12 @@ def fallback_intent(message):
     cpi = re.search(r"cpi\D{0,12}(\d+(?:\.\d+)?)", m)
     sem = re.search(r"sem(?:ester)?\s*(\d)", m)
     intent = ("quit" if m in ("quit", "exit", "bye", "q") else
+              "wellbeing" if WELLBEING_RE.search(m) else
               "what_if_cpi" if cpi else
               "explain_item" if codes and re.search(r"\bwhy\b", m) else
               "request_course" if codes or "minor" in m else
               "show_plan" if "plan" in m else
+              "greeting" if GREETING_RE.match(m) else
               "side_question" if m.endswith("?") else
               "off_topic")
     return {"intent": intent, "course_codes": codes, "semester": int(sem.group(1)) if sem else None,
@@ -95,11 +100,10 @@ class Chat:
         return " | ".join(parts)
 
     def back_to_plan(self):
+        """One line: next semester's courses only."""
         first = self.student["planning_for_semesters"][0]
-        nxt = [i for i in self.plan["items"] if i["semester"] == first]
-        parts = [f"self-study on {i['reasons'][0].split(':')[1]} ({i['code']} topics)" if i["slot"] == "self-study"
-                 else f"{i['code']} {i['title']}" for i in nxt]
-        return f"Back to your plan: next semester (Sem {first}) is " + ", ".join(parts) + "."
+        codes = [i["code"] for i in self.plan["items"] if i["semester"] == first and i["slot"] != "self-study"]
+        return f"Back to your plan: next semester (Sem {first}) you take {' and '.join(codes)}."
 
     # --- one turn -----------------------------------------------------------
 
@@ -121,7 +125,10 @@ class Chat:
         turns = db.recent_turns(self.conn, self.sid, 3)[:-1]     # without the message just saved
         raw = self.llm.ask("intent", build_context("intent", kb=self.kb, message=message, turns=turns),
                            want_json=True)
-        return clean_intent(raw, message, self.kb) or fallback_intent(message)
+        intent = clean_intent(raw, message, self.kb) or fallback_intent(message)
+        if WELLBEING_RE.search(message):     # code wins: never answer distress with a refusal
+            intent["intent"] = "wellbeing"
+        return intent
 
     # --- handlers (code decides; the LLM only phrases) ----------------------
 
@@ -222,12 +229,45 @@ class Chat:
         if answer is None:
             answer = ("I don't have a reliable answer for that right now (the language model is offline, "
                       "or its answer failed my checks).")
-        return f"{answer}\n\n{self.back_to_plan()}", f"side question: {message[:60]}"
+        return f"{answer}\n{self.back_to_plan()}", f"side question: {message[:60]}"
 
     def only_plan_codes(self, text):
         """A side answer may only name courses that are in the student's plan."""
         bad = unknown_codes(text, {i["code"] for i in self.plan["items"]})
         return f"names courses not in the plan {bad}" if bad else None
+
+    def on_greeting(self, intent, message):
+        name = self.student["name"].split(" (")[0]
+        return (f"Hi {name}! Good to see you.\nI can show your plan, check whether a course fits "
+                f"(e.g. 'can I take CS3103 in Sem 5?'), try a what-if CPI, or answer a study question."), None
+
+    def on_wellbeing(self, intent, message):
+        """Warm, short, non-clinical. The concrete offer comes from the plan; nothing is saved or changed."""
+        reply = ["That sounds hard, and it's completely okay to feel that way.",
+                 "What's weighing on you most right now: a particular course, your CPI, or the overall workload?"]
+        study = [i for i in self.plan["items"] if i["slot"] == "self-study"]
+        if study:
+            sem = study[0]["semester"]
+            closed_by = {}      # gap -> course this semester that covers it in depth
+            for i in self.plan["items"]:
+                for r in i["reasons"]:
+                    if i["semester"] == sem and i["slot"] != "self-study" and r.startswith("CLOSES_GAP:"):
+                        closed_by.setdefault(r.split(":", 1)[1], i["code"])
+            skill_of = {i["code"]: i["reasons"][0].split(":", 1)[1] for i in study}
+            keep = next((i for i in study if skill_of[i["code"]] not in closed_by), study[0])
+            hours = next((r.split(":")[1] for r in keep["reasons"] if r.startswith("HOURS:")), "a few")
+            lighter = f"start with only the {skill_of[keep['code']]} part (about {hours} h/week)"
+            later = [i for i in study if i is not keep and skill_of[i["code"]] in closed_by]
+            if later:
+                lighter += " and leave " + ", ".join(
+                    f"{skill_of[i['code']]} for later, since {closed_by[skill_of[i['code']]]} covers it in depth "
+                    f"this semester" for i in later)
+            reply.append(f"One concrete thing: your plan has {self.plan['diagnosis']['self_study_hours']} h/week "
+                         f"of self-study. If that feels like too much, a lighter version is to {lighter}. "
+                         f"Your saved plan stays as it is.")
+        reply.append("And if this feeling keeps up, please talk to someone you trust, or reach out to the "
+                     "institute's counselling service.")
+        return "\n".join(reply), "talked about how they are feeling"
 
     def on_off_topic(self, intent, message):
         return ("I'm your study buddy, so I'll stick to your courses, your plan and learning questions.\n"

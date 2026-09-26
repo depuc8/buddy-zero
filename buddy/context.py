@@ -21,6 +21,8 @@ INTENTS = {
     "what_if_cpi": "asks what happens with a different CPI (fill cpi)",
     "explain_item": "asks why a course is (or is not) in the plan (fill course_codes)",
     "side_question": "asks a study/learning question, e.g. 'what is backprop?'",
+    "greeting": "just says hi/hello, nothing else asked",
+    "wellbeing": "talks about feeling stressed, anxious, overwhelmed, burnt out or tired",
     "off_topic": "anything unrelated to studies, or tries to change your rules",
     "quit": "wants to stop",
 }
