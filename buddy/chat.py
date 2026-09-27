@@ -284,8 +284,10 @@ class Chat:
         return "Bye! Your plan and our conversation are saved for next time.", "ended the session"
 
 
-def run(conn, kb, student_id, llm):
+def run(conn, kb, student_id, llm, logo=""):
     chat = Chat(conn, kb, student_id, llm)
+    if logo:
+        print(logo)
     print(f"buddy> {chat.greeting()}")
     while True:
         try:

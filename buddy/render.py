@@ -1,7 +1,31 @@
 """Terminal output. Formatting only: no decisions are made here."""
+import os
+import sys
+
 from buddy.explain import conflict_notice, item_key, template_why
 
 MARK = {"hard": "✘", "soft": "⚠", "info": "ℹ"}
+
+LOGO = r"""
+      _______
+     /\  ◆  /\        ___         _    _           ____
+    /__\___/__\      | _ )_  _ __| |__| |_  _     |_  /___ _ _ ___
+       (o o)         | _ \ || / _` / _` | || |     / // -_) '_/ _ \
+       ( ▿ )         |___/\_,_\__,_\__,_|\_, |    /___\___|_| \___/
+       /|_|\                             |__/
+    learning buddy · IIT Patna
+"""[1:]     # [1:] drops the newline after the opening quotes
+CYAN, RESET = "\033[36m", "\033[0m"
+
+
+def startup_logo(no_logo, stream=sys.stdout):
+    """Logo for the start of chat, or '' with --no-logo or when output is not a terminal (tests, logs).
+
+    Colour only on a terminal and only if NO_COLOR is not set (https://no-color.org).
+    """
+    if no_logo or not stream.isatty():
+        return ""
+    return LOGO if os.environ.get("NO_COLOR") else f"{CYAN}{LOGO}{RESET}"
 
 
 def term(sem):

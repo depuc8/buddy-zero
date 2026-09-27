@@ -9,7 +9,7 @@ from buddy.explain import llm_whys
 from buddy.kb import KBError, load_kb
 from buddy.llm import LLM
 from buddy.planner import plan_for
-from buddy.render import render_plan
+from buddy.render import render_plan, startup_logo
 from buddy.rules import failed_ids, hard_ok
 
 
@@ -39,7 +39,7 @@ def cmd_chat(kb, args):
     conn = db.open_db(kb)
     load_student_or_exit(conn, args.student)
     llm = LLM(conn, offline=args.offline, show_context=args.show_context)
-    chat.run(conn, kb, args.student, llm)
+    chat.run(conn, kb, args.student, llm, logo=startup_logo(args.no_logo))
 
 
 def cmd_reset(kb, args):
@@ -60,6 +60,7 @@ def main(argv=None):
     p.add_argument("--cpi", type=float, help="what-if: plan as if the CPI were this value")
     c = sub.add_parser("chat", help="multi-turn chat with memory")
     c.add_argument("--student", default="S01")
+    c.add_argument("--no-logo", action="store_true", help="do not print the logo at the start")
     for cmd in (p, c):
         cmd.add_argument("--offline", action="store_true", help="do not call the LLM; use templates")
         cmd.add_argument("--show-context", action="store_true", help="print exactly what is sent to the LLM")

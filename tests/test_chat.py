@@ -159,3 +159,19 @@ def test_back_to_plan_is_one_line_of_courses(chat):
     reply, _ = chat.handle("tell me a joke")
     last = reply.splitlines()[-1]
     assert last == "Back to your plan: next semester (Sem 4) you take ME2204 and CS2207."
+
+
+def test_no_logo_flag_suppresses_the_logo(conn, kb, offline, monkeypatch, capsys):
+    from buddy import chat as chat_module
+    from buddy.render import LOGO, startup_logo
+
+    class FakeTerminal:
+        def isatty(self):
+            return True
+
+    assert "learning buddy · IIT Patna" in startup_logo(False, FakeTerminal())   # shown on a terminal
+    assert startup_logo(True, FakeTerminal()) == ""                              # --no-logo
+    monkeypatch.setattr("builtins.input", lambda prompt="": "quit")
+    chat_module.run(conn, kb, "S01", offline, logo=startup_logo(True, FakeTerminal()))
+    out = capsys.readouterr().out
+    assert LOGO not in out and out.startswith("buddy> Hi Rohan")

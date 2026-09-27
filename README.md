@@ -27,6 +27,7 @@ Other commands and flags:
 | `--cpi 8.1` (plan) | what-if: plan as if the CPI were 8.1; overload unlocks. Not saved |
 | `--show-context` (plan, chat) | print exactly what is sent to the LLM for every call |
 | `--offline` (plan, chat) | never call the LLM; template text only |
+| `--no-logo` (chat) | skip the start-up logo (it is also skipped when output is not a terminal; `NO_COLOR` turns colour off) |
 | `python -m pytest` | run the tests (no network needed) |
 
 Without an `LLM_API_KEY` the buddy runs in offline mode and says so in one line.
