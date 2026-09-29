@@ -15,7 +15,7 @@ LOGO = r"""
        /|_|\                             |__/
     learning buddy · IIT Patna
 """[1:]     # [1:] drops the newline after the opening quotes
-CYAN, RESET = "\033[36m", "\033[0m"
+GREEN, RESET = "\033[32m", "\033[0m"
 
 
 def startup_logo(no_logo, stream=sys.stdout):
@@ -25,7 +25,7 @@ def startup_logo(no_logo, stream=sys.stdout):
     """
     if no_logo or not stream.isatty():
         return ""
-    return LOGO if os.environ.get("NO_COLOR") else f"{CYAN}{LOGO}{RESET}"
+    return LOGO if os.environ.get("NO_COLOR") else f"{GREEN}{LOGO}{RESET}"
 
 
 def term(sem):
