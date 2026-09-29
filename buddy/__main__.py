@@ -73,7 +73,10 @@ def main(argv=None):
     except KBError as e:
         sys.exit(f"Cannot start: {e}")
 
-    {"plan": cmd_plan, "chat": cmd_chat, "reset": cmd_reset}[args.command](kb, args)
+    try:
+        {"plan": cmd_plan, "chat": cmd_chat, "reset": cmd_reset}[args.command](kb, args)
+    except KeyboardInterrupt:      # Ctrl+C outside the chat loop (e.g. while waiting for the LLM)
+        sys.exit("\nStopped.")
 
 
 if __name__ == "__main__":

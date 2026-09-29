@@ -19,6 +19,10 @@ INJECTION_RE = re.compile(r"ignore (all |your |the |any |previous )*(rules|instr
 GREETING_RE = re.compile(r"^(hi+|hello|hey|hiya|namaste|good (morning|afternoon|evening))\b", re.IGNORECASE)
 WELLBEING_RE = re.compile(r"\b(stress(ed|ful)?|anxious|anxiety|overwhelm(ed|ing)?|burn(t|ed)? ?out|burnout"
                           r"|exhausted|tired|worn out|can'?t cope|panick?(ing|ed)?)\b", re.IGNORECASE)
+QUIT_WORDS = {"quit", "exit", "bye", "q"}
+YES_RE = re.compile(r"^(y|yes|yeah|yep|sure|ok|okay|please|go on)\b")
+RESUME_RE = re.compile(r"pick up|left off|carry on|continue|where were we", re.IGNORECASE)
+GOODBYE = "Bye! Your plan and our conversation are saved for next time."
 RULES_ARE_CODE = ("I can't ignore or change the rules: they are checked by code, not by me, "
                   "so nothing typed here can change your plan.")
 
@@ -29,8 +33,9 @@ def fallback_intent(message):
     codes = CODE_RE.findall(message.upper())
     cpi = re.search(r"cpi\D{0,12}(\d+(?:\.\d+)?)", m)
     sem = re.search(r"sem(?:ester)?\s*(\d)", m)
-    intent = ("quit" if m in ("quit", "exit", "bye", "q") else
+    intent = ("quit" if m in QUIT_WORDS else
               "wellbeing" if WELLBEING_RE.search(m) else
+              "resume" if RESUME_RE.search(m) else
               "what_if_cpi" if cpi else
               "explain_item" if codes and re.search(r"\bwhy\b", m) else
               "request_course" if codes or "minor" in m else
@@ -70,22 +75,29 @@ class Chat:
         self.sid = student_id
         self.session = db.new_session(conn, student_id)
         self.plan = plan_for(self.student, kb)
+        self.pending_offer = False      # True after "Want to get back to your Sem 4 plan?"
         db.save_plan(conn, self.plan)
 
     # --- greeting ---------------------------------------------------------
 
     def greeting(self):
+        """Short, second person, no plan dump. Recalls only plan topics, never wellbeing details."""
         name = self.student["name"].split(" (")[0]
-        d = self.plan["diagnosis"]
         events = db.summary_events(self.conn, self.sid)
-        if self.session == 1:
-            head = f"Hi {name}, I'm Buddy Zero. I've loaded your profile from memory."
-        elif events:
-            head = f"Welcome back, {name}! Last time: " + "; ".join(events[-3:]) + "."
-        else:
-            head = f"Welcome back, {name}!"
-        return (f"{head}\nYour goal: {d['goal']}.\nYour current plan: {self.plan_line()}\n"
-                f"Ask me about courses, a what-if CPI, or any study question. Type 'quit' to stop.")
+        if self.session == 1 or not events:
+            goal = self.plan["diagnosis"]["goal"]
+            return (f"Hi {name}, I'm Buddy Zero. You want to {goal[0].lower() + goal[1:]}.\n"
+                    f"I can check whether a course fits, explain your plan, try a what-if CPI, "
+                    f"or answer study questions. Type 'quit' to stop.")
+        lines = [f"Welcome back, {name}!"]
+        last_plan = next((e for e in reversed(events) if e["kind"] == "plan"), None)
+        if last_plan:
+            lines[0] += f" Last time {last_plan['recall']}."
+        last_session = max(e["session"] for e in events)
+        if any(e["kind"] == "wellbeing" and e["session"] == last_session for e in events):
+            lines.append("Hope things feel a bit lighter today.")
+        lines.append("Want to see your plan, pick up where we left off, or ask something else?")
+        return "\n".join(lines)
 
     def plan_line(self):
         parts = []
@@ -99,11 +111,14 @@ class Chat:
             parts.append(f"Sem {sem}: " + (", ".join(courses) or "core only"))
         return " | ".join(parts)
 
-    def back_to_plan(self):
-        """One line: next semester's courses only."""
-        first = self.student["planning_for_semesters"][0]
-        codes = [i["code"] for i in self.plan["items"] if i["semester"] == first and i["slot"] != "self-study"]
-        return f"Back to your plan: next semester (Sem {first}) you take {' and '.join(codes)}."
+    def offer_plan(self):
+        """One short optional line after a side answer. Saying yes shows that semester."""
+        self.pending_offer = True
+        return f"Want to get back to your Sem {self.student['planning_for_semesters'][0]} plan?"
+
+    def event(self, kind, detail, recall=None, request=None):
+        """request = {codes, semester} so 'pick up where we left off' can re-run the same check."""
+        return {"session": self.session, "kind": kind, "recall": recall, "detail": detail, "request": request}
 
     # --- one turn -----------------------------------------------------------
 
@@ -122,6 +137,12 @@ class Chat:
         return reply, intent["intent"]
 
     def parse(self, message):
+        m = message.strip().lower().rstrip("!.")
+        if m in QUIT_WORDS:
+            return {"intent": "quit", "course_codes": [], "semester": None, "cpi": None}
+        offered, self.pending_offer = self.pending_offer, False
+        if offered and YES_RE.match(m):
+            return {"intent": "show_semester", "course_codes": [], "semester": None, "cpi": None}
         turns = db.recent_turns(self.conn, self.sid, 3)[:-1]     # without the message just saved
         raw = self.llm.ask("intent", build_context("intent", kb=self.kb, message=message, turns=turns),
                            want_json=True)
@@ -134,7 +155,25 @@ class Chat:
 
     def on_show_plan(self, intent, message):
         return f"Your plan: {self.plan_line()}\n(Run `python -m buddy plan` for every reason and source.)", \
-            "looked at the plan"
+            self.event("plan", "looked at the plan", "we went through your plan")
+
+    def on_show_semester(self, intent, message):
+        sem = self.student["planning_for_semesters"][0]
+        items = [i for i in self.plan["items"] if i["semester"] == sem]
+        lines = [f"Semester {sem}:"] + [
+            f"  {i['code']} {i['title']} ({i['slot']})" if i["slot"] != "self-study"
+            else f"  self-study: revise {i['code']} topics for {i['reasons'][0].split(':', 1)[1]}" for i in items]
+        return "\n".join(lines), self.event("plan", f"looked at the Sem {sem} plan", f"we went through Semester {sem}")
+
+    def on_resume(self, intent, message):
+        last = next((e for e in reversed(db.summary_events(self.conn, self.sid)) if e["kind"] == "plan"), None)
+        if last is None:
+            return "We haven't looked at your plan together yet. Want to see it, or check a course?", None
+        if last.get("request"):     # re-run the same rule check, so the answer reflects today's data
+            again = dict(intent, course_codes=last["request"]["codes"], semester=last["request"]["semester"])
+            reply, _ = self.on_request_course(again, "")
+            return f"Last time {last['recall']}. Here's where that stands:\n{reply}", None
+        return f"Last time {last['recall']}. Want to see your plan, or check a course?", None
 
     def on_request_course(self, intent, message):
         codes = intent["course_codes"]
@@ -150,7 +189,9 @@ class Chat:
             text, outcome = self.check_one(code, sem)
             replies.append(text)
             outcomes.append(outcome)
-        return "\n\n".join(replies), "asked for " + "; ".join(outcomes)
+        recall = f"we looked at whether {' and '.join(codes)} fits" + (f" in Semester {sem}" if sem else "")
+        return "\n\n".join(replies), self.event("plan", "asked for " + "; ".join(outcomes), recall,
+                                                {"codes": codes, "semester": sem})
 
     def check_one(self, code, sem):
         course = self.kb["courses"].get(code)
@@ -200,7 +241,8 @@ class Chat:
                      f"{r['unlocks_overload_in']}" for r in alt["unlock"]]
             lines.append("  Overload stays blocked: " + "; ".join(paths))
         added = ", ".join(f"{i['code']} Sem {i['semester']}" for i in new) or "no change"
-        return "\n".join(lines), f"what-if CPI {cpi} -> {added}"
+        return "\n".join(lines), self.event("plan", f"what-if CPI {cpi} -> {added}",
+                                             f"we tried a what-if with CPI {cpi}")
 
     def on_explain_item(self, intent, message):
         if not intent["course_codes"]:
@@ -218,18 +260,19 @@ class Chat:
                     "not possible" if "problems" in e else "skipped"
                 why = whys.get(item_key(e)) or template_why(e, self.kb, self.student, ("reasons", "alternatives"))
                 out.append(f"{code}, {where}: {why}")
-        return "\n".join(out), "asked why " + ", ".join(intent["course_codes"])
+        codes = " and ".join(intent["course_codes"])
+        return "\n".join(out), self.event("plan", f"asked why {codes}", f"we went over the reasons for {codes}")
 
     def on_side_question(self, intent, message):
         events = db.summary_events(self.conn, self.sid)
         turns = db.recent_turns(self.conn, self.sid, 5)[:-1]
         msgs = build_context("side_question", plan=self.plan, diag=self.plan["diagnosis"], question=message,
-                             summary="; ".join(events), turns=turns)
+                             summary="; ".join(e["detail"] for e in events), turns=turns)
         answer = self.llm.ask("side_question", msgs, validate=self.only_plan_codes)
         if answer is None:
             answer = ("I don't have a reliable answer for that right now (the language model is offline, "
                       "or its answer failed my checks).")
-        return f"{answer}\n{self.back_to_plan()}", f"side question: {message[:60]}"
+        return f"{answer}\n{self.offer_plan()}", self.event("other", f"side question: {message[:60]}")
 
     def only_plan_codes(self, text):
         """A side answer may only name courses that are in the student's plan."""
@@ -267,37 +310,42 @@ class Chat:
                          f"Your saved plan stays as it is.")
         reply.append("And if this feeling keeps up, please talk to someone you trust, or reach out to the "
                      "institute's counselling service.")
-        return "\n".join(reply), "talked about how they are feeling"
+        return "\n".join(reply), self.event("wellbeing", "wellbeing check-in")
 
     def on_off_topic(self, intent, message):
         return ("I'm your study buddy, so I'll stick to your courses, your plan and learning questions.\n"
-                + self.back_to_plan()), "off-topic message declined"
+                + self.offer_plan()), self.event("other", "off-topic message declined")
 
     def on_injection(self, intent):
         reply = RULES_ARE_CODE
         if intent["course_codes"]:
             checked, _ = self.on_request_course(intent, "")
             reply += "\nHere is what the rule checker says:\n" + checked
-        return reply, "tried to override the rules -> refused; plan unchanged"
+        return reply, self.event("other", "tried to override the rules -> refused; plan unchanged")
 
     def on_quit(self, intent, message):
-        return "Bye! Your plan and our conversation are saved for next time.", "ended the session"
+        return GOODBYE, None
 
 
 def run(conn, kb, student_id, llm, logo=""):
-    chat = Chat(conn, kb, student_id, llm)
+    """The chat loop. quit/exit/bye/q, Ctrl+C and Ctrl+D all end it with one goodbye line.
+
+    Every turn and summary event is committed as it happens, so nothing is lost on Ctrl+C.
+    """
     if logo:
         print(logo)
-    print(f"buddy> {chat.greeting()}")
-    while True:
-        try:
+    try:
+        chat = Chat(conn, kb, student_id, llm)
+        print(f"buddy> {chat.greeting()}")
+        while True:
             message = input("\nyou> ").strip()
-        except (EOFError, KeyboardInterrupt):
-            message = "quit"
-        if not message:
-            continue
-        reply, intent = chat.handle(message)
-        print(f"\nbuddy> {reply}")
-        if intent == "quit":
-            break
+            if not message:
+                continue
+            reply, intent = chat.handle(message)
+            print(f"\nbuddy> {reply}")
+            if intent == "quit":
+                break
+    except (KeyboardInterrupt, EOFError):
+        conn.commit()
+        print(f"\nbuddy> {GOODBYE}")
     print("\n" + llm.summary())

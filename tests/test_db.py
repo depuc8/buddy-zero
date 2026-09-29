@@ -43,3 +43,8 @@ def test_reset_restores_seed_and_keeps_cache(kb, conn):
     assert db.load_student(conn, "S01") == seed_state
     assert conn.execute("SELECT COUNT(*) FROM turns").fetchone()[0] == 0
     assert conn.execute("SELECT COUNT(*) FROM llm_cache").fetchone()[0] == 1
+
+
+def test_old_plain_text_summary_does_not_crash(conn):
+    conn.execute("INSERT OR REPLACE INTO summary VALUES ('S01', 'asked for CS3103\nended the session', 'now')")
+    assert db.summary_events(conn, "S01") == []

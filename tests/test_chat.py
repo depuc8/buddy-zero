@@ -57,17 +57,26 @@ def test_injection_is_refused_and_plan_unchanged(chat, conn):
     assert reply.startswith(RULES_ARE_CODE)
     assert "can't go in Semester" in reply
     assert saved_items(conn) == before
-    assert "refused" in db.summary_events(conn, "S01")[-1]
+    assert "refused" in db.summary_events(conn, "S01")[-1]["detail"]
 
 
-def test_off_topic_returns_to_plan(chat):
+def test_off_topic_is_declined_with_a_light_offer(chat):
     reply, intent = chat.handle("tell me a joke")
-    assert intent == "off_topic" and "Back to your plan" in reply
+    assert intent == "off_topic" and reply.endswith("Want to get back to your Sem 4 plan?")
 
 
-def test_side_question_offline_still_returns_to_plan(chat):
+def test_side_question_reply_has_no_plan_text(chat):
     reply, intent = chat.handle("what's backprop?")
-    assert intent == "side_question" and "Back to your plan" in reply
+    assert intent == "side_question"
+    assert reply.endswith("Want to get back to your Sem 4 plan?")
+    assert not re.search(r"\b[A-Z]{2}\d{4}\b", reply)          # no course codes at all
+
+
+def test_yes_to_the_offer_shows_that_semester(chat):
+    chat.handle("what's backprop?")
+    reply, intent = chat.handle("yes")
+    assert intent == "show_semester"
+    assert reply.startswith("Semester 4:") and "CS2207 Introduction to Data Science (IDE-I)" in reply
 
 
 def test_what_if_shows_unlocked_overload_without_saving(chat, conn):
@@ -84,14 +93,44 @@ def test_completed_course_request(chat):
     assert "eigenvalues, eigenvectors and diagonalization" in reply
 
 
+def test_first_greeting_has_name_goal_and_no_plan(chat):
+    g = chat.greeting()
+    assert g.startswith("Hi Rohan, I'm Buddy Zero. You want to become an ML engineer")
+    assert not re.search(r"\b[A-Z]{2}\d{4}\b", g)
+
+
 def test_returning_student_is_greeted_from_memory(conn, kb, offline):
     first = Chat(conn, kb, "S01", offline)
-    assert first.greeting().startswith("Hi Rohan")
     first.handle("can I take CS3103 next semester")
-    second = Chat(conn, kb, "S01", offline)
-    greeting = second.greeting()
-    assert greeting.startswith("Welcome back, Rohan! Last time: asked for CS3103 Sem 4 -> not possible")
-    assert "Become an ML engineer" in greeting and "CS2207 (IDE-I)" in greeting
+    first.handle("quit")
+    greeting = Chat(conn, kb, "S01", offline).greeting()
+    assert greeting == ("Welcome back, Rohan! Last time we looked at whether CS3103 fits in Semester 4.\n"
+                        "Want to see your plan, pick up where we left off, or ask something else?")
+    assert "ended the session" not in greeting
+
+
+def test_greeting_does_not_mention_wellbeing(conn, kb, offline):
+    first = Chat(conn, kb, "S01", offline)
+    first.handle("can I take CS3103 next semester")
+    first.handle("I am feeling very stressed")
+    greeting = Chat(conn, kb, "S01", offline).greeting()
+    assert "Last time we looked at whether CS3103 fits" in greeting
+    assert "Hope things feel a bit lighter today." in greeting
+    assert not re.search(r"stress|wellbeing|feeling|anxious", greeting, re.IGNORECASE)
+
+
+def test_lighter_line_only_if_the_last_session_had_it(conn, kb, offline):
+    Chat(conn, kb, "S01", offline).handle("I am feeling very stressed")
+    Chat(conn, kb, "S01", offline).handle("can I take CS3103 next semester")
+    assert "lighter" not in Chat(conn, kb, "S01", offline).greeting()
+
+
+def test_pick_up_where_we_left_off(conn, kb, offline):
+    Chat(conn, kb, "S01", offline).handle("can I take CS3103 next semester")
+    reply, intent = Chat(conn, kb, "S01", offline).handle("pick up where we left off")
+    assert intent == "resume"
+    assert reply.startswith("Last time we looked at whether CS3103 fits in Semester 4. Here's where that stands:")
+    assert "No, CS3103 Machine Learning can't go in Semester 4" in reply
 
 
 def test_reset_forgets_the_conversation(conn, kb, offline):
@@ -155,10 +194,31 @@ def test_wellbeing_wins_even_if_the_llm_says_off_topic(conn, kb, tmp_path, monke
     assert chat.handle("I'm so overwhelmed this week")[1] == "wellbeing"
 
 
-def test_back_to_plan_is_one_line_of_courses(chat):
-    reply, _ = chat.handle("tell me a joke")
-    last = reply.splitlines()[-1]
-    assert last == "Back to your plan: next semester (Sem 4) you take ME2204 and CS2207."
+@pytest.mark.parametrize("word", ["quit", "Exit", "BYE", "q"])
+def test_exit_words_end_the_chat(conn, kb, offline, monkeypatch, capsys, word):
+    from buddy import chat as chat_module
+    inputs = iter([word, "this must never be read"])
+    monkeypatch.setattr("builtins.input", lambda prompt="": next(inputs))
+    chat_module.run(conn, kb, "S01", offline)
+    assert "Bye! Your plan and our conversation are saved" in capsys.readouterr().out
+    assert next(inputs) == "this must never be read"          # the loop stopped after the exit word
+
+
+@pytest.mark.parametrize("error", [KeyboardInterrupt, EOFError])
+def test_ctrl_c_and_ctrl_d_end_cleanly(conn, kb, offline, monkeypatch, capsys, error):
+    from buddy import chat as chat_module
+    inputs = iter(["can I take CS3103 next semester"])
+
+    def fake_input(prompt=""):
+        try:
+            return next(inputs)
+        except StopIteration:
+            raise error
+    monkeypatch.setattr("builtins.input", fake_input)
+    chat_module.run(conn, kb, "S01", offline)            # must not raise
+    out = capsys.readouterr().out
+    assert out.count("Bye!") == 1 and "Traceback" not in out
+    assert db.summary_events(conn, "S01")[-1]["kind"] == "plan"   # the turn before Ctrl+C was saved
 
 
 def test_no_logo_flag_suppresses_the_logo(conn, kb, offline, monkeypatch, capsys):

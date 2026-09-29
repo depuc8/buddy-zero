@@ -176,12 +176,18 @@ def recent_turns(conn, student_id, n):
 
 
 def summary_events(conn, student_id):
+    """Events: {session, kind (plan | wellbeing | other), recall (for the greeting), detail (for the LLM)}."""
     row = conn.execute("SELECT text FROM summary WHERE student_id = ?", (student_id,)).fetchone()
-    return row["text"].split("\n") if row and row["text"] else []
+    if not row or not row["text"]:
+        return []
+    try:
+        return json.loads(row["text"])
+    except json.JSONDecodeError:      # summary from an older version (plain lines): start fresh
+        return []
 
 
 def add_summary_event(conn, student_id, event):
-    """The rolling summary is written by code: one line per handled turn, last N kept."""
+    """The rolling summary is written by code: one event per handled turn, last N kept."""
     events = (summary_events(conn, student_id) + [event])[-SUMMARY_EVENTS:]
-    conn.execute("INSERT OR REPLACE INTO summary VALUES (?, ?, datetime('now'))", (student_id, "\n".join(events)))
+    conn.execute("INSERT OR REPLACE INTO summary VALUES (?, ?, datetime('now'))", (student_id, json.dumps(events)))
     conn.commit()

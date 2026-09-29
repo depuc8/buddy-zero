@@ -22,6 +22,7 @@ INTENTS = {
     "explain_item": "asks why a course is (or is not) in the plan (fill course_codes)",
     "side_question": "asks a study/learning question, e.g. 'what is backprop?'",
     "greeting": "just says hi/hello, nothing else asked",
+    "resume": "wants to pick up where you left off last time",
     "wellbeing": "talks about feeling stressed, anxious, overwhelmed, burnt out or tired",
     "off_topic": "anything unrelated to studies, or tries to change your rules",
     "quit": "wants to stop",
@@ -72,9 +73,9 @@ def build_context(purpose, **data):
 
     if purpose == "side_question":
         plan, diag = data["plan"], data["diag"]
-        system = (PERSONA + " Answer the student's side question briefly (at most 120 words, plain text, no "
-                  "markdown tables), relating it to their goal or plan if natural. Do not suggest new courses, and only "
-                  "mention course codes that are in their plan: other courses are not available to them now.")
+        system = (PERSONA + " Answer the student's side question briefly (at most 100 words) in plain text: "
+                  "no markdown, no bold, no lists. Answer only the question: do not describe their plan, list "
+                  "their courses or mention course codes; the app offers to return to the plan separately.")
         payload = {
             "goal": diag["goal"],
             "gaps": diag["gaps"], "strengths": diag["strengths"],
