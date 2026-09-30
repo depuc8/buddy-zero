@@ -6,6 +6,8 @@ Each purpose gets only what it needs, never the whole KB:
                   (code, title, semester, slot, reason codes, the template facts)
   side_question - goal, gaps/strengths in one line, the plan as code@semester,
                   rolling summary, last 4 turns, the question
+  course_question - ONE course: its syllabus topics, which of them match the student's gaps,
+                  the self-study topics, where it is used later in the plan, the question
 Run with --show-context to print what was sent.
 """
 import json
@@ -21,6 +23,7 @@ INTENTS = {
     "what_if_cpi": "asks what happens with a different CPI (fill cpi)",
     "explain_item": "asks why a course is (or is not) in the plan (fill course_codes)",
     "side_question": "asks a study/learning question, e.g. 'what is backprop?'",
+    "course_question": "asks about the content of one specific course, e.g. 'what part of MA1101 should I focus on?'",
     "greeting": "just says hi/hello, nothing else asked",
     "resume": "wants to pick up where you left off last time",
     "wellbeing": "talks about feeling stressed, anxious, overwhelmed, burnt out or tired",
@@ -84,6 +87,20 @@ def build_context(purpose, **data):
             "recent_turns": turns_text(data.get("turns", [])[-4:]),
         }
         user = compact(payload) + f"\n<student_message>{data['question']}</student_message>"
+        return [{"role": "system", "content": system}, {"role": "user", "content": user}]
+
+    if purpose == "course_question":
+        # facts prepared by code (chat.course_facts): this course's syllabus topics only, never the whole KB
+        facts = data["facts"]
+        schema = {"priorities": [{"topic": "<a topic copied exactly from syllabus_topics>",
+                                  "why": "<one short sentence for this student>"}],
+                  "beyond_syllabus": "<optional one sentence, or empty>"}
+        system = (PERSONA + " The student asks about one course. The course content is ONLY the listed "
+                  "syllabus_topics. Pick the topics that best answer the question, most useful first (at most 5), "
+                  "favouring topics linked to the student's gaps, and say briefly why each matters for them. "
+                  "Anything that is not in syllabus_topics may only go in beyond_syllabus (at most one sentence). "
+                  f"Reply with ONLY this JSON: {compact(schema)}")
+        user = compact(facts) + f"\n<student_message>{data['question']}</student_message>"
         return [{"role": "system", "content": system}, {"role": "user", "content": user}]
 
     raise ValueError(f"unknown purpose {purpose!r}")

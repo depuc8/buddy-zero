@@ -11,7 +11,7 @@ from buddy import db
 from buddy.context import INTENTS, build_context
 from buddy.explain import explain_entries, item_key, template_why
 from buddy.llm import unknown_codes
-from buddy.planner import plan_for
+from buddy.planner import matching_topics, plan_for
 from buddy.render import typewrite
 
 CODE_RE = re.compile(r"\b[A-Z]{2}\d{4}\b")
@@ -23,6 +23,14 @@ WELLBEING_RE = re.compile(r"\b(stress(ed|ful)?|anxious|anxiety|overwhelm(ed|ing)
 QUIT_WORDS = {"quit", "exit", "bye", "q"}
 YES_RE = re.compile(r"^(y|yes|yeah|yep|sure|ok|okay|please|go on)\b")
 RESUME_RE = re.compile(r"pick up|left off|carry on|continue|where were we", re.IGNORECASE)
+TOPIC_RE = re.compile(r"\b(focus|portion|topics?|syllabus|covers?|covered|revise|revision|prepare|study|important"
+                      r"|parts?|chapters?|units?|what'?s in)\b", re.IGNORECASE)
+REQUEST_RE = re.compile(r"\b(take|add|register|enrol+|drop|swap|instead|fits?)\b|\bwhy\b", re.IGNORECASE)
+OFF_TOPIC_REPLIES = [   # a different wording if the previous reply was also an off-topic refusal
+    "I'm your study buddy, so I'll stick to your courses, your plan and learning questions.",
+    "That's outside what I know: I only have your courses, IIT Patna's academic rules and study topics.",
+    "Still not something I can help with, sorry. Courses, rules, CPI or a study question all work.",
+]
 GOODBYE = "Bye! Your plan and our conversation are saved for next time."
 RULES_ARE_CODE = ("I can't ignore or change the rules: they are checked by code, not by me, "
                   "so nothing typed here can change your plan.")
@@ -76,7 +84,10 @@ class Chat:
         self.sid = student_id
         self.session = db.new_session(conn, student_id)
         self.plan = plan_for(self.student, kb)
-        self.pending_offer = False      # True after "Want to get back to your Sem 4 plan?"
+        self.pending = None             # the action behind the last follow-up question, e.g. {"action": "semester"}
+        self.last_follow_up = None      # text of the follow-up shown last turn (never repeat it right away)
+        self.prev_follow_up = None
+        self.off_topic_streak = 0       # consecutive off-topic refusals
         db.save_plan(conn, self.plan)
 
     # --- greeting ---------------------------------------------------------
@@ -112,10 +123,43 @@ class Chat:
             parts.append(f"Sem {sem}: " + (", ".join(courses) or "core only"))
         return " | ".join(parts)
 
-    def offer_plan(self):
-        """One short optional line after a side answer. Saying yes shows that semester."""
-        self.pending_offer = True
-        return f"Want to get back to your Sem {self.student['planning_for_semesters'][0]} plan?"
+    def follow_up(self, options):
+        """Pick the first follow-up that was not shown last turn. options: [(action dict, text)], best first.
+
+        The table of what to offer lives in follow_up_options(); a 'yes' runs the action (on_accept_offer).
+        """
+        for action, text in options:
+            if text != self.prev_follow_up:
+                self.pending, self.last_follow_up = action, text
+                return text
+        return None
+
+    def follow_up_options(self, intent, **topic):
+        sem = self.student["planning_for_semesters"][0]
+        code, later = topic.get("code"), topic.get("later", [])
+        if intent == "course_question":
+            opts = []
+            if later:
+                opts.append(({"action": "later", "code": code},
+                             f"Want to see where {code}'s topics show up later in your plan ({', '.join(later)})?"))
+            if topic.get("from_llm"):    # the template answer already gives the full order
+                opts.append(({"action": "order", "code": code}, "Want the topics in the order I'd revise them?"))
+            opts.append(({"action": "fit", "code": code}, f"Want me to check how {code} fits your plan?"))
+            return opts
+        if intent == "side_question":
+            skill = topic.get("skill")
+            return [({"action": "connect", "skill": skill}, "Want to see how this connects to your plan?")] \
+                if skill else []
+        if intent == "off_topic":
+            return [({"action": "semester"}, f"Want to get back to your Sem {sem} plan?"),
+                    ({"action": "none"}, "Or ask me a study question, like 'what is backprop?'")]
+        if intent == "show_plan":
+            return [({"action": "reasons"}, "Want the reason for any of these?")]
+        return []
+
+    def with_follow_up(self, reply, intent, **topic):
+        line = self.follow_up(self.follow_up_options(intent, **topic))
+        return f"{reply}\n{line}" if line else reply
 
     def event(self, kind, detail, recall=None, request=None):
         """request = {codes, semester} so 'pick up where we left off' can re-run the same check."""
@@ -126,12 +170,14 @@ class Chat:
     def handle(self, message):
         """Returns (reply, intent). Every turn and one summary event go to memory."""
         db.add_turn(self.conn, self.sid, self.session, "student", message)
+        self.prev_follow_up, self.last_follow_up = self.last_follow_up, None
         intent = self.parse(message)
         if INJECTION_RE.search(message):
             reply, event = self.on_injection(intent)
         else:
             handler = getattr(self, f"on_{intent['intent']}")
             reply, event = handler(intent, message)
+        self.off_topic_streak = self.off_topic_streak + 1 if intent["intent"] == "off_topic" else 0
         db.add_turn(self.conn, self.sid, self.session, "buddy", reply, intent["intent"])
         if event:
             db.add_summary_event(self.conn, self.sid, event)
@@ -141,21 +187,39 @@ class Chat:
         m = message.strip().lower().rstrip("!.")
         if m in QUIT_WORDS:
             return {"intent": "quit", "course_codes": [], "semester": None, "cpi": None}
-        offered, self.pending_offer = self.pending_offer, False
+        offered, self.pending = self.pending, None
         if offered and YES_RE.match(m):
-            return {"intent": "show_semester", "course_codes": [], "semester": None, "cpi": None}
+            return {"intent": "accept_offer", "offer": offered, "course_codes": [], "semester": None, "cpi": None}
         turns = db.recent_turns(self.conn, self.sid, 3)[:-1]     # without the message just saved
         raw = self.llm.ask("intent", build_context("intent", kb=self.kb, message=message, turns=turns),
                            want_json=True)
         intent = clean_intent(raw, message, self.kb) or fallback_intent(message)
         if WELLBEING_RE.search(message):     # code wins: never answer distress with a refusal
             intent["intent"] = "wellbeing"
+            return intent
+        course = self.mentioned_course(message)
+        about_content = TOPIC_RE.search(message) and not REQUEST_RE.search(message)
+        if course and (about_content or (intent["intent"] in ("side_question", "off_topic")
+                                         and CODE_RE.search(message.upper()))):
+            intent.update(intent="course_question", course_codes=[course])
+        elif intent["intent"] == "course_question" and not course:
+            intent["intent"] = "side_question"
         return intent
+
+    def mentioned_course(self, message):
+        """A KB course named by code, or by its full title (longest title wins)."""
+        codes = [c for c in CODE_RE.findall(message.upper()) if c in self.kb["courses"]]
+        if codes:
+            return codes[0]
+        low = message.lower()
+        titles = sorted(((v["title"].lower(), c) for c, v in self.kb["courses"].items()), key=lambda t: -len(t[0]))
+        return next((c for t, c in titles if t in low), None)
 
     # --- handlers (code decides; the LLM only phrases) ----------------------
 
     def on_show_plan(self, intent, message):
-        return f"Your plan: {self.plan_line()}\n(Run `python -m buddy plan` for every reason and source.)", \
+        reply = f"Your plan: {self.plan_line()}\n(Run `python -m buddy plan` for every reason and source.)"
+        return self.with_follow_up(reply, "show_plan"), \
             self.event("plan", "looked at the plan", "we went through your plan")
 
     def on_show_semester(self, intent, message):
@@ -164,7 +228,8 @@ class Chat:
         lines = [f"Semester {sem}:"] + [
             f"  {i['code']} {i['title']} ({i['slot']})" if i["slot"] != "self-study"
             else f"  self-study: revise {i['code']} topics for {i['reasons'][0].split(':', 1)[1]}" for i in items]
-        return "\n".join(lines), self.event("plan", f"looked at the Sem {sem} plan", f"we went through Semester {sem}")
+        return self.with_follow_up("\n".join(lines), "show_plan"), \
+            self.event("plan", f"looked at the Sem {sem} plan", f"we went through Semester {sem}")
 
     def on_resume(self, intent, message):
         last = next((e for e in reversed(db.summary_events(self.conn, self.sid)) if e["kind"] == "plan"), None)
@@ -273,7 +338,135 @@ class Chat:
         if answer is None:
             answer = ("I don't have a reliable answer for that right now (the language model is offline, "
                       "or its answer failed my checks).")
-        return f"{answer}\n{self.offer_plan()}", self.event("other", f"side question: {message[:60]}")
+            return answer, self.event("other", f"side question: {message[:60]}")
+        skill = self.related_goal_skill(f"{message} {answer}")
+        return self.with_follow_up(answer, "side_question", skill=skill), \
+            self.event("other", f"side question: {message[:60]}")
+
+    def related_goal_skill(self, text):
+        """The first goal skill whose policy keywords appear in the text, else None (= unrelated)."""
+        low = text.lower()
+        for skill in self.plan["diagnosis"]["goal_needs"]:
+            if any(w in low for w in self.kb["policy"]["skill_keywords"][skill]):
+                return skill
+        return None
+
+    # --- course questions ---------------------------------------------------
+
+    def course_facts(self, code):
+        """Everything the course answer may use, all from courses.json + the plan. Decided by code."""
+        course = self.kb["courses"][code]
+        diag = self.plan["diagnosis"]
+        gap_topics = {g: matching_topics(course, g, self.kb) for g in diag["gaps"]}
+        gap_topics = {g: t for g, t in gap_topics.items() if t}
+        priority = list(dict.fromkeys([t for ts in gap_topics.values() for t in ts] + course["skills"]))
+        study = [i for i in self.plan["items"] if i["slot"] == "self-study" and
+                 (i["code"] == code or i["reasons"][0].split(":", 1)[1] in gap_topics)]
+        later = [i["code"] for i in self.plan["items"] if i["slot"] != "self-study" and i["code"] != code and (
+            any(b["course"] == code for b in self.kb["courses"][i["code"]]["recommended_background"])
+            or any(matching_topics(self.kb["courses"][i["code"]], g, self.kb) for g in gap_topics))]
+        return {"course": f"{code} {course['title']}", "status": self.course_status(code),
+                "syllabus_topics": course["skills"], "topics_for_your_gaps": gap_topics,
+                "priority_order": priority,
+                "self_study_topics": [t for i in study for t in i["topics"]],
+                "used_later_in_plan": list(dict.fromkeys(later)), "goal": diag["goal"]}
+
+    def course_status(self, code):
+        done = next((c for c in self.student["completed_courses"] if c["code"] == code), None)
+        if done:
+            return f"you passed it with {done['grade']}"
+        planned = next((i for i in self.plan["items"] if i["code"] == code and i["slot"] != "self-study"), None)
+        if planned:
+            return f"in your plan for Semester {planned['semester']} ({planned['slot']})"
+        if any(n["code"] == code for n in self.plan["not_possible"]):
+            return "not possible in your plan right now"
+        return "not in your plan"
+
+    def on_course_question(self, intent, message):
+        code = intent["course_codes"][0]
+        facts = self.course_facts(code)
+        msgs = build_context("course_question", facts=facts, question=message)
+        allowed = set(CODE_RE.findall(msgs[1]["content"]))
+        reply = self.llm.ask("course_question", msgs, want_json=True,
+                             validate=lambda r: self.check_course_answer(r, facts, allowed))
+        text = self.render_course_answer(reply, facts) if reply else self.template_course_answer(facts)
+        text = self.with_follow_up(text, "course_question", code=code, later=facts["used_later_in_plan"],
+                                   from_llm=bool(reply))
+        return text, self.event("plan", f"asked what to focus on in {code}", f"we went through what to focus on in {code}")
+
+    def check_course_answer(self, reply, facts, allowed):
+        """Only KB topics may be presented as course content; anything else must sit in beyond_syllabus."""
+        items = reply.get("priorities")
+        if not isinstance(items, list) or not items:
+            return "no priorities"
+        known = {t.lower(): t for t in facts["syllabus_topics"]}
+        seen = set()
+        for it in items:
+            topic = str(it.get("topic", "")).strip().lower() if isinstance(it, dict) else ""
+            if topic not in known:
+                return f"topic not in the syllabus: {topic!r}"
+            if topic in seen:
+                return f"duplicate topic {topic!r}"
+            seen.add(topic)
+        beyond = reply.get("beyond_syllabus") or ""
+        if not isinstance(beyond, str) or "\n" in beyond.strip() or len(beyond) > 300:
+            return "beyond_syllabus must be one short sentence"
+        text = " ".join(str(it.get("why", "")) for it in items) + " " + beyond
+        bad = sorted(set(CODE_RE.findall(text)) - allowed)
+        return f"unknown course codes {bad}" if bad else None
+
+    def render_course_answer(self, reply, facts):
+        known = {t.lower(): t for t in facts["syllabus_topics"]}
+        lines = [f"{facts['course']} ({facts['status']}). What to focus on:"]
+        for n, it in enumerate(reply["priorities"], start=1):
+            why = str(it.get("why", "")).strip()
+            lines.append(f"  {n}. {known[it['topic'].strip().lower()]}" + (f": {why}" if why else ""))
+        beyond = (reply.get("beyond_syllabus") or "").strip()
+        if beyond:
+            lines.append(f"Beyond the syllabus: {beyond}")
+        return "\n".join(lines)
+
+    def template_course_answer(self, facts):
+        """Fallback: the KB topics, the ones matching the student's gaps first."""
+        gap_of = {t: g for g, ts in facts["topics_for_your_gaps"].items() for t in ts}
+        lines = [f"{facts['course']} ({facts['status']}). Topics in the order I'd revise them:"]
+        for n, t in enumerate(facts["priority_order"], start=1):
+            lines.append(f"  {n}. {t}" + (f" (your {gap_of[t]} gap)" if t in gap_of else ""))
+        return "\n".join(lines)
+
+    # --- follow-up offers ---------------------------------------------------
+
+    def on_accept_offer(self, intent, message):
+        offer = intent["offer"]
+        action, code = offer["action"], offer.get("code")
+        if action == "semester":
+            return self.on_show_semester(intent, message)
+        if action == "order":
+            return self.template_course_answer(self.course_facts(code)), None
+        if action == "later":
+            facts = self.course_facts(code)
+            lines = [f"Where {code}'s topics show up later in your plan:"]
+            for c in facts["used_later_in_plan"]:
+                item = next(i for i in self.plan["items"] if i["code"] == c and i["slot"] != "self-study")
+                links = [g for g in facts["topics_for_your_gaps"]
+                         if matching_topics(self.kb["courses"][c], g, self.kb)]
+                lines.append(f"  {c} {item['title']} (Sem {item['semester']})"
+                             + (f": builds on your {', '.join(links)} topics" if links else ": lists it as background"))
+            return "\n".join(lines), None
+        if action == "fit":
+            text, _ = self.check_one(code, None)
+            return text, None
+        if action == "connect":
+            skill = offer["skill"]
+            items = [i for i in self.plan["items"] if i["slot"] != "self-study"
+                     and matching_topics(self.kb["courses"][i["code"]], skill, self.kb)]
+            if not items:
+                return f"Nothing in your current plan covers {skill} directly yet.", None
+            return (f"In your plan, {skill} comes up in: "
+                    + ", ".join(f"{i['code']} {i['title']} (Sem {i['semester']})" for i in items) + "."), None
+        if action == "reasons":
+            return "Which one? Ask me, for example, 'why CS2207?'", None
+        return "Go ahead, ask me anything about your studies.", None
 
     def only_plan_codes(self, text):
         """A side answer may only name courses that are in the student's plan."""
@@ -314,8 +507,8 @@ class Chat:
         return "\n".join(reply), self.event("wellbeing", "wellbeing check-in")
 
     def on_off_topic(self, intent, message):
-        return ("I'm your study buddy, so I'll stick to your courses, your plan and learning questions.\n"
-                + self.offer_plan()), self.event("other", "off-topic message declined")
+        text = OFF_TOPIC_REPLIES[self.off_topic_streak % len(OFF_TOPIC_REPLIES)]
+        return self.with_follow_up(text, "off_topic"), self.event("other", "off-topic message declined")
 
     def on_injection(self, intent):
         reply = RULES_ARE_CODE

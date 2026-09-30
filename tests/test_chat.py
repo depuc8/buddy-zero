@@ -68,14 +68,15 @@ def test_off_topic_is_declined_with_a_light_offer(chat):
 def test_side_question_reply_has_no_plan_text(chat):
     reply, intent = chat.handle("what's backprop?")
     assert intent == "side_question"
-    assert reply.endswith("Want to get back to your Sem 4 plan?")
     assert not re.search(r"\b[A-Z]{2}\d{4}\b", reply)          # no course codes at all
+    assert "plan" not in reply.lower()                           # offline: no answer, so no follow-up either
 
 
 def test_yes_to_the_offer_shows_that_semester(chat):
-    chat.handle("what's backprop?")
+    reply, _ = chat.handle("tell me a joke")
+    assert reply.endswith("Want to get back to your Sem 4 plan?")
     reply, intent = chat.handle("yes")
-    assert intent == "show_semester"
+    assert intent == "accept_offer"
     assert reply.startswith("Semester 4:") and "CS2207 Introduction to Data Science (IDE-I)" in reply
 
 
@@ -276,3 +277,108 @@ def test_ctrl_c_while_typing_prints_the_rest_at_once():
     typewrite("Hi. Done!", 8, stream=out, sleep=sleep)       # must not raise
     assert "".join(out.writes) == "Hi. Done!\n"
     assert calls[2] > calls[0]                                   # the pause after "." is longer
+
+
+# --- course questions, follow-ups, repeated off-topic ---------------------------
+
+def online_chat(conn, kb, tmp_path, monkeypatch, answers):
+    """A Chat whose LLM replies by purpose: answers = {purpose: text}; records the messages sent."""
+    monkeypatch.setenv("LLM_MODEL", "openrouter/test/model:free")
+    monkeypatch.setenv("LLM_API_KEY", "sk-test")
+    sent = []
+
+    def fake(**kwargs):
+        system = kwargs["messages"][0]["content"]
+        purpose = ("intent" if "Classify" in system else "course_question" if "about one course" in system
+                   else "side_question")
+        sent.append((purpose, kwargs["messages"]))
+        return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content=answers[purpose]))],
+                               usage=SimpleNamespace(prompt_tokens=1, completion_tokens=1))
+    monkeypatch.setattr(llm_module, "completion", fake)
+    return Chat(conn, kb, "S01", LLM(conn=conn, log_path=tmp_path / "calls.jsonl")), sent
+
+
+def test_ma1101_question_gets_the_course_route_offline(chat):
+    reply, intent = chat.handle("what portion of MA1101 should I focus on")
+    assert intent == "course_question"
+    lines = reply.splitlines()
+    assert lines[0] == "MA1101 Calculus and Linear Algebra (you passed it with CD). Topics in the order I'd revise them:"
+    assert lines[1:4] == ["  1. vector spaces and linear transformations (your linear algebra gap)",
+                          "  2. matrix algebra (rank, inverse, linear systems) (your linear algebra gap)",
+                          "  3. eigenvalues, eigenvectors and diagonalization (your linear algebra gap)"]
+    assert "multivariable differential calculus" in reply                  # the rest of the KB topics follow
+
+
+def test_course_title_also_routes(chat):
+    assert chat.handle("which topics in calculus and linear algebra matter most?")[1] == "course_question"
+
+
+def test_course_context_has_kb_topics_only(conn, kb, tmp_path, monkeypatch):
+    answer = json.dumps({"priorities": [{"topic": "Eigenvalues, eigenvectors and diagonalization",
+                                         "why": "PCA and many ML methods rest on it."}],
+                         "beyond_syllabus": "SVD is worth a look later."})
+    chat, sent = online_chat(conn, kb, tmp_path, monkeypatch,
+                             {"intent": json.dumps({"intent": "side_question"}), "course_question": answer})
+    reply, intent = chat.handle("what portion of MA1101 should I focus on")
+    context = next(m for p, m in sent if p == "course_question")[1]["content"]
+    assert intent == "course_question"
+    assert "vector spaces and linear transformations" in context and "linear algebra" in context
+    assert "Numerical Linear Algebra" not in context and "Computer Graphics" not in context   # no other courses
+    assert "  1. eigenvalues, eigenvectors and diagonalization: PCA and many ML methods rest on it." in reply
+    assert "\nBeyond the syllabus: SVD is worth a look later." in reply
+
+
+def test_course_answer_with_a_non_kb_topic_falls_back(conn, kb, tmp_path, monkeypatch):
+    answer = json.dumps({"priorities": [{"topic": "Fourier transforms", "why": "very useful"}]})
+    chat, _ = online_chat(conn, kb, tmp_path, monkeypatch,
+                          {"intent": json.dumps({"intent": "course_question", "course_codes": ["MA1101"]}),
+                           "course_question": answer})
+    reply, _ = chat.handle("what portion of MA1101 should I focus on")
+    assert "Fourier" not in reply and "Topics in the order I'd revise them" in reply
+
+
+def test_follow_up_differs_by_intent(chat):
+    course = chat.handle("what portion of MA1101 should I focus on")[0].splitlines()[-1]
+    off = chat.handle("tell me a joke")[0].splitlines()[-1]
+    plan = chat.handle("show my plan")[0].splitlines()[-1]
+    assert course == "Want to see where MA1101's topics show up later in your plan (ME3105)?"
+    assert off == "Want to get back to your Sem 4 plan?"
+    assert plan == "Want the reason for any of these?"
+
+
+def test_same_follow_up_is_never_shown_twice_in_a_row(chat):
+    first = chat.handle("what portion of MA1101 should I focus on")[0].splitlines()[-1]
+    second = chat.handle("what portion of MA1101 should I focus on")[0].splitlines()[-1]
+    assert first != second and second == "Want me to check how MA1101 fits your plan?"
+
+
+def test_yes_after_course_follow_up_shows_where_it_is_used(chat):
+    chat.handle("what portion of MA1101 should I focus on")
+    reply, _ = chat.handle("yes")
+    assert reply.startswith("Where MA1101's topics show up later in your plan:")
+    assert "ME3105 Numerical Methods for Engineers (Sem 5): builds on your linear algebra topics" in reply
+
+
+def test_two_off_topic_messages_get_different_replies(chat):
+    first = chat.handle("tell me a joke")[0]
+    second = chat.handle("who won the match yesterday")[0]
+    assert first.splitlines()[0] != second.splitlines()[0]
+    assert first.splitlines()[-1] != second.splitlines()[-1]          # follow-up not repeated either
+
+
+def test_related_side_question_offers_the_connection(conn, kb, tmp_path, monkeypatch):
+    chat, _ = online_chat(conn, kb, tmp_path, monkeypatch,
+                          {"intent": json.dumps({"intent": "side_question"}),
+                           "side_question": "Backprop computes gradients so a neural network can learn."})
+    reply, _ = chat.handle("what's backprop?")
+    assert reply.endswith("Want to see how this connects to your plan?")
+    reply, _ = chat.handle("yes")
+    assert reply.startswith("In your plan, machine learning comes up in:") and "CS2207" in reply
+
+
+def test_unrelated_side_question_has_no_follow_up(conn, kb, tmp_path, monkeypatch):
+    chat, _ = online_chat(conn, kb, tmp_path, monkeypatch,
+                          {"intent": json.dumps({"intent": "side_question"}),
+                           "side_question": "The Pythagorean theorem relates the sides of a right triangle."})
+    reply, _ = chat.handle("what is the pythagorean theorem?")
+    assert reply == "The Pythagorean theorem relates the sides of a right triangle."

@@ -46,6 +46,7 @@ Approximate tokens per call, from `logs/llm_calls.jsonl`:
 | `explain` (whole plan, one call) | ~1,700 | ~1,700 |
 | `intent` (each chat message) | ~600-750 | ~100-250 |
 | `side_question` | ~400-650 | ~200-300 |
+| `course_question` (one course's topics) | ~470 | ~800 |
 
 Completion counts include the model's reasoning tokens. Cached repeats cost 0 tokens.
 
