@@ -1,6 +1,7 @@
 """Terminal output. Formatting only: no decisions are made here."""
 import os
 import sys
+import time
 
 from buddy.explain import conflict_notice, item_key, template_why
 
@@ -17,15 +18,53 @@ LOGO = r"""
 """[1:]     # [1:] drops the newline after the opening quotes
 GREEN, RESET = "\033[32m", "\033[0m"
 
+TYPE_MS = 8          # typewriter speed in chat: ms per character (env BUDDY_TYPE_MS overrides, 0 = off)
+PAUSE_MS = 90        # extra pause after . ? ! (end of sentence) and after a newline
 
-def startup_logo(no_logo, stream=sys.stdout):
+
+def startup_logo(no_logo, stream=None):
     """Logo for the start of chat, or '' with --no-logo or when output is not a terminal (tests, logs).
 
     Colour only on a terminal and only if NO_COLOR is not set (https://no-color.org).
     """
+    stream = stream or sys.stdout         # looked up now, not at import (tests swap sys.stdout)
     if no_logo or not stream.isatty():
         return ""
     return LOGO if os.environ.get("NO_COLOR") else f"{GREEN}{LOGO}{RESET}"
+
+
+def type_delay_ms(no_typing, stream=None):
+    """Typewriter speed for chat replies; 0 (print at once) with --no-typing or when not a terminal."""
+    stream = stream or sys.stdout
+    if no_typing or not stream.isatty():
+        return 0
+    try:
+        return max(0.0, float(os.environ.get("BUDDY_TYPE_MS", TYPE_MS)))
+    except ValueError:
+        return TYPE_MS
+
+
+def typewrite(text, ms, stream=None, sleep=time.sleep):
+    """Print an already-validated reply character by character, then a newline.
+
+    Ctrl+C while typing prints the rest at once instead of exiting; Ctrl+C at the prompt still exits.
+    """
+    stream = stream or sys.stdout
+    if ms <= 0:
+        stream.write(text + "\n")
+        stream.flush()
+        return
+    done = 0
+    try:
+        for done, ch in enumerate(text, start=1):
+            stream.write(ch)
+            stream.flush()
+            end_of_sentence = ch in ".?!" and text[done:done + 1] in ("", " ", "\n")   # not "8.62"
+            sleep((ms + (PAUSE_MS if end_of_sentence or ch == "\n" else 0)) / 1000)
+    except KeyboardInterrupt:
+        stream.write(text[done:])
+    stream.write("\n")
+    stream.flush()
 
 
 def term(sem):

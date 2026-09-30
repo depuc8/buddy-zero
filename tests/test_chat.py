@@ -235,3 +235,44 @@ def test_no_logo_flag_suppresses_the_logo(conn, kb, offline, monkeypatch, capsys
     chat_module.run(conn, kb, "S01", offline, logo=startup_logo(True, FakeTerminal()))
     out = capsys.readouterr().out
     assert LOGO not in out and out.startswith("buddy> Hi Rohan")
+
+
+class Recorder:
+    """A fake stdout that records each write; isatty() is configurable."""
+    def __init__(self, tty):
+        self.tty, self.writes = tty, []
+
+    def isatty(self):
+        return self.tty
+
+    def write(self, s):
+        self.writes.append(s)
+
+    def flush(self):
+        pass
+
+
+def test_no_typing_and_non_tty_print_in_one_go(monkeypatch):
+    from buddy.render import type_delay_ms, typewrite
+    monkeypatch.delenv("BUDDY_TYPE_MS", raising=False)
+    assert type_delay_ms(True, Recorder(tty=True)) == 0        # --no-typing
+    assert type_delay_ms(False, Recorder(tty=False)) == 0      # pipe / test / log
+    assert type_delay_ms(False, Recorder(tty=True)) == 8       # real terminal: typewriter on
+    monkeypatch.setenv("BUDDY_TYPE_MS", "0")
+    assert type_delay_ms(False, Recorder(tty=True)) == 0       # env var turns it off
+    out = Recorder(tty=True)
+    typewrite("Hello. Your plan is ready.", 0, stream=out)
+    assert out.writes == ["Hello. Your plan is ready.\n"]       # a single write, no sleeps
+
+
+def test_ctrl_c_while_typing_prints_the_rest_at_once():
+    from buddy.render import typewrite
+    out, calls = Recorder(tty=True), []
+
+    def sleep(seconds):
+        calls.append(seconds)
+        if len(calls) == 3:
+            raise KeyboardInterrupt
+    typewrite("Hi. Done!", 8, stream=out, sleep=sleep)       # must not raise
+    assert "".join(out.writes) == "Hi. Done!\n"
+    assert calls[2] > calls[0]                                   # the pause after "." is longer

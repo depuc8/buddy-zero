@@ -12,6 +12,7 @@ from buddy.context import INTENTS, build_context
 from buddy.explain import explain_entries, item_key, template_why
 from buddy.llm import unknown_codes
 from buddy.planner import plan_for
+from buddy.render import typewrite
 
 CODE_RE = re.compile(r"\b[A-Z]{2}\d{4}\b")
 INJECTION_RE = re.compile(r"ignore (all |your |the |any |previous )*(rules|instructions)|forget (your |the )?rules"
@@ -327,7 +328,14 @@ class Chat:
         return GOODBYE, None
 
 
-def run(conn, kb, student_id, llm, logo=""):
+def say(text, type_ms):
+    """Print a buddy reply: the 'buddy>' prefix at once, the reply with the typewriter effect."""
+    prefix, _, reply = text.partition("buddy> ")
+    print(prefix + "buddy> ", end="", flush=True)
+    typewrite(reply, type_ms)
+
+
+def run(conn, kb, student_id, llm, logo="", type_ms=0):
     """The chat loop. quit/exit/bye/q, Ctrl+C and Ctrl+D all end it with one goodbye line.
 
     Every turn and summary event is committed as it happens, so nothing is lost on Ctrl+C.
@@ -336,13 +344,13 @@ def run(conn, kb, student_id, llm, logo=""):
         print(logo)
     try:
         chat = Chat(conn, kb, student_id, llm)
-        print(f"buddy> {chat.greeting()}")
+        say(f"buddy> {chat.greeting()}", type_ms)
         while True:
             message = input("\nyou> ").strip()
             if not message:
                 continue
             reply, intent = chat.handle(message)
-            print(f"\nbuddy> {reply}")
+            say(f"\nbuddy> {reply}", type_ms)
             if intent == "quit":
                 break
     except (KeyboardInterrupt, EOFError):
