@@ -9,7 +9,7 @@ import re
 
 from buddy import db
 from buddy.context import INTENTS, build_context
-from buddy.explain import explain_entries, item_key, template_why
+from buddy.explain import explain_entries, item_key, template_why, with_options
 from buddy.llm import unknown_codes
 from buddy.planner import matching_topics, plan_for
 from buddy.render import typewrite
@@ -286,7 +286,7 @@ class Chat:
                     f"Your saved plan stays as it is."), f"{code} Sem {sem} -> allowed, plan unchanged"
         problems = "\n".join(f"  - {p}" for p in entry["problems"])
         whys = explain_entries([entry], self.plan["diagnosis"], self.kb, self.student, self.llm)
-        why = whys.get(item_key(entry)) or template_why(entry, self.kb, self.student, ("reasons", "alternatives"))
+        why = with_options(whys.get(item_key(entry)), entry, self.kb, self.student)
         return (f"No, {code} {course['title']} can't go in Semester {sem}:\n{problems}\n{why}",
                 f"{code} Sem {sem} -> not possible ({', '.join(entry['reasons'])}); "
                 f"options: {', '.join(short_option(a) for a in entry['alternatives']) or 'none'}")
@@ -324,7 +324,8 @@ class Chat:
             for e in entries:
                 where = f"Semester {e['semester']} ({e['slot']})" if "slot" in e else \
                     "not possible" if "problems" in e else "skipped"
-                why = whys.get(item_key(e)) or template_why(e, self.kb, self.student, ("reasons", "alternatives"))
+                why = with_options(whys.get(item_key(e)), e, self.kb, self.student) if "problems" in e \
+                    else whys.get(item_key(e)) or template_why(e, self.kb, self.student)
                 out.append(f"{code}, {where}: {why}")
         codes = " and ".join(intent["course_codes"])
         return "\n".join(out), self.event("plan", f"asked why {codes}", f"we went over the reasons for {codes}")

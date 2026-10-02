@@ -73,6 +73,15 @@ def reason_text(reason, entry, kb, student):
         spi=spi, spi_sem=spi_sem)
 
 
+def with_options(llm_text, entry, kb, student):
+    """Not-possible entries: the LLM may phrase the 'why', but the best valid options and their
+    SPI numbers always come from the template, so they can never be dropped or changed."""
+    options = template_why(entry, kb, student, ("alternatives",))
+    if not llm_text:
+        return template_why(entry, kb, student, ("reasons", "alternatives"))
+    return f"{llm_text}\nOptions: {options}" if options else llm_text
+
+
 def template_why(entry, kb, student, keys=("reasons",)):
     """All the sentences for a plan item, skip or not-possible entry."""
     parts = [reason_text(r, entry, kb, student) for k in keys for r in entry.get(k, [])]

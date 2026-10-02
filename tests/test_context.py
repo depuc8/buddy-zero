@@ -83,3 +83,34 @@ def test_llm_saying_closes_for_a_helps_only_course_falls_back(plan, student, kb,
         return "This closes your probability gap." if k.startswith("ME2204") else f"Fine reason for {k[:6]}."
     answer_with(monkeypatch, lambda m: json.dumps({k: text(k) for k in keys_of(plan)}))
     assert llm_whys(plan, kb, student, online) == {}
+
+
+def test_llm_text_without_numbers_still_shows_the_options(plan, student, kb, online, monkeypatch):
+    from buddy.render import render_plan
+    answer_with(monkeypatch, lambda m: json.dumps({k: "Sorry, not this time." for k in keys_of(plan)}))
+    whys = llm_whys(plan, kb, student, online)
+    assert whys[item_key(plan["not_possible"][0])] == "Sorry, not this time."
+    out = render_plan(plan, student, kb, whys)
+    block = out[out.index("✘ CS3103"):out.index("✘ CS2103")]
+    assert "Sorry, not this time." in block
+    assert "Options: Meanwhile ME3101" in block and "at least 9.82" in block and "at least 8.62" in block
+
+
+def test_chat_refusal_keeps_the_options_when_llm_drops_them(conn, kb, tmp_path, monkeypatch):
+    from buddy.chat import Chat
+    monkeypatch.setenv("LLM_MODEL", "openrouter/test/model:free")
+    monkeypatch.setenv("LLM_API_KEY", "sk-test")
+
+    def fake(**kwargs):
+        system = kwargs["messages"][0]["content"]
+        if "Classify" in system:
+            text = json.dumps({"intent": "request_course", "course_codes": ["CS3103"], "semester": 4})
+        else:
+            keys = json.loads(system[system.index("exactly these keys: ") + 20:])
+            text = json.dumps({k: "Sorry, not this time." for k in keys})
+        return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content=text))],
+                               usage=SimpleNamespace(prompt_tokens=1, completion_tokens=1))
+    monkeypatch.setattr(llm_module, "completion", fake)
+    chat = Chat(conn, kb, "S01", LLM(conn=conn, log_path=tmp_path / "calls.jsonl"))
+    reply, _ = chat.handle("can I take CS3103 in sem 4")
+    assert "Sorry, not this time." in reply and "9.82" in reply and "8.62" in reply
