@@ -58,6 +58,37 @@ def check_kb_not_offered(items, student, kb, cpi):
     return problems
 
 
+def check_kb_duplicate(items, student, kb, cpi):
+    codes = [i["code"] for i in for_credit(items)]
+    return [f"{c} is planned {codes.count(c)} times" for c in sorted(set(codes)) if codes.count(c) > 1]
+
+
+def check_kb_core_missing(items, student, kb, cpi):
+    """Every compulsory Mechanical core course (category me_core) must be in its own semester."""
+    done = passed_codes(student, kb)
+    problems = []
+    for code, c in sorted(kb["courses"].items()):
+        sem = c["slot"].get("semester")
+        if c["category"] == "me_core" and sem in student["planning_for_semesters"] and code not in done:
+            if not any(i["code"] == code and i["slot"] == "core" and i["semester"] == sem for i in items):
+                problems.append(f"{code} {c['title']} is compulsory core in Semester {sem} but is not in the plan")
+    return problems
+
+
+def check_kb_self_study(items, student, kb, cpi):
+    """Self-study revises a course already passed, so it must be passed and open to the student."""
+    done = passed_codes(student, kb)
+    problems = []
+    for i in items:
+        if i["slot"] != "self-study":
+            continue
+        if not kb["courses"][i["code"]]["available_to_me"]:
+            problems.append(f"self-study of {i['code']}: the course is not open to {student['department']} students")
+        elif i["code"] not in done:
+            problems.append(f"self-study of {i['code']}: only a course you have passed can be revised")
+    return problems
+
+
 # --- Institute rules R1-R7 ---------------------------------------------------
 
 def check_r1_prereq(items, student, kb, cpi):
@@ -142,10 +173,19 @@ def check_r6_course_count(items, student, kb, cpi):
 
 
 def check_r7_nptel(items, student, kb, cpi):
+    """Online (NPTEL/SWAYAM) credit only in the internship semester, with the internship flag, up to max_courses."""
     p = params(kb, "R7_NPTEL_INTERNSHIP")
     online = [i for i in items if i["slot"] == "online"]
-    return [f"{i['code']}: online courses count only with an approved Semester {p['semester']} internship"
-            for i in online]
+    problems = []
+    for i in online:
+        if i["semester"] != p["semester"]:
+            problems.append(f"{i['code']}: online courses count only in Semester {p['semester']}")
+        elif not student.get(p["requires"], False):
+            problems.append(f"{i['code']}: online courses count only with an approved Semester {p['semester']} "
+                            f"internship ({p['requires']} is not set)")
+    if len(online) > p["max_courses"]:
+        problems.append(f"{len(online)} online courses; at most {p['max_courses']} count")
+    return problems
 
 
 CHECKS = [
@@ -153,6 +193,9 @@ CHECKS = [
     ("KB_COMPLETED", "hard", check_kb_completed),
     ("KB_UNAVAILABLE", "hard", check_kb_unavailable),
     ("KB_NOT_OFFERED", "hard", check_kb_not_offered),
+    ("KB_DUPLICATE", "hard", check_kb_duplicate),
+    ("KB_CORE_MISSING", "hard", check_kb_core_missing),
+    ("KB_SELF_STUDY", "hard", check_kb_self_study),
     ("R1_PREREQ", None, check_r1_prereq),
     ("R2_IDE_SLOTS", None, check_r2_ide_slots),
     ("R3_IDE_ELIGIBILITY", None, check_r3_ide_eligibility),
@@ -161,6 +204,11 @@ CHECKS = [
     ("R6_COURSE_COUNT", None, check_r6_course_count),
     ("R7_NPTEL_INTERNSHIP", None, check_r7_nptel),
 ]
+
+
+# R7 is 'info' in rules.json: it only applies when the plan has online items. If it applies and is
+# broken, the online credit is not valid, so the plan is invalid.
+HARD_WHEN_BROKEN = {"R7_NPTEL_INTERNSHIP"}
 
 
 def check_plan(items, student, kb, cpi):
@@ -174,6 +222,8 @@ def check_plan(items, student, kb, cpi):
     for rule_id, kind, fn in CHECKS:
         kind = kind or kb["rules"][rule_id]["kind"]
         problems = fn(items if rule_id == "KB_UNKNOWN" else known, student, kb, cpi)
+        if problems and rule_id in HARD_WHEN_BROKEN:
+            kind = "hard"
         results.append({"id": rule_id, "kind": kind, "ok": not problems, "problems": problems})
     return results
 

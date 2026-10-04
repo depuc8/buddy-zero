@@ -114,3 +114,38 @@ def test_live_param_change_unlocks_overload(good, student, kb):
 def test_live_kind_change_makes_r6_hard(good, student, kb):
     kb["rules"]["R6_COURSE_COUNT"]["kind"] = "hard"
     assert fails(good + [item("CS3103", 5, "overload")], student, kb, cpi=8.1) == ["R6_COURSE_COUNT"]
+
+
+def test_same_course_twice(good, student, kb):
+    plan = good + [item("CS3103", 5, "overload"), item("CS3103", 7, "overload")]
+    assert "KB_DUPLICATE" in fails(plan, student, kb, cpi=8.1)
+
+
+def test_core_course_dropped(good, student, kb):
+    assert fails([i for i in good if i["code"] != "ME3105"], student, kb) == ["KB_CORE_MISSING"]
+
+
+def test_all_core_dropped(good, student, kb):
+    plan = [i for i in good if i["slot"] != "core"]
+    results = check_plan(plan, student, kb, 7.42)
+    missing = next(r for r in results if r["id"] == "KB_CORE_MISSING")["problems"]
+    assert len(missing) == 3 and not hard_ok(results)
+
+
+def test_self_study_of_unavailable_or_not_passed_course(good, student, kb):
+    assert "KB_SELF_STUDY" in fails(good + [item("MA2203", 4, "self-study")], student, kb)
+    assert "KB_SELF_STUDY" in fails(good + [item("CS2103", 4, "self-study")], student, kb)
+
+
+def test_online_item_without_internship_is_a_hard_fail(good, student, kb):
+    assert fails(good + [item("CS2103", 7, "online")], student, kb) == ["R7_NPTEL_INTERNSHIP"]
+
+
+def test_online_item_with_internship_passes(good, student, kb):
+    student["semester_long_internship"] = True
+    assert fails(good + [item("CS2103", 7, "online")], student, kb) == []
+
+
+def test_no_online_items_keeps_r7_info(good, student, kb):
+    r7 = next(r for r in check_plan(good, student, kb, 7.42) if r["id"] == "R7_NPTEL_INTERNSHIP")
+    assert (r7["ok"], r7["kind"]) == (True, "info")
