@@ -20,6 +20,7 @@ PERSONA = ("You are Buddy Zero, a friendly study buddy for one Mechanical Engine
 INTENTS = {
     "show_plan": "wants to see or recap the plan",
     "request_course": "asks to add/take/drop a specific course (fill course_codes, and semester if said)",
+    "drop_course": "wants to drop, reject, skip or swap a course (fill course_codes)",
     "what_if_cpi": "asks what happens with a different CPI (fill cpi)",
     "explain_item": "asks why a course is (or is not) in the plan (fill course_codes)",
     "side_question": "asks a study/learning question, e.g. 'what is backprop?'",

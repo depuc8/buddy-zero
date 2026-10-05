@@ -11,7 +11,8 @@ from buddy import db
 from buddy.context import INTENTS, build_context
 from buddy.explain import explain_entries, item_key, template_why, with_options
 from buddy.llm import unknown_codes
-from buddy.planner import matching_topics, plan_for
+from buddy.planner import matching_topics, overlaps, plan_for
+from buddy.rules import check_plan, failed_ids, hard_ok
 from buddy.render import typewrite
 
 CODE_RE = re.compile(r"\b[A-Z]{2}\d{4}\b")
@@ -25,6 +26,8 @@ YES_RE = re.compile(r"^(y|yes|yeah|yep|sure|ok|okay|please|go on)\b")
 RESUME_RE = re.compile(r"pick up|left off|carry on|continue|where were we", re.IGNORECASE)
 TOPIC_RE = re.compile(r"\b(focus|portion|topics?|syllabus|covers?|covered|revise|revision|prepare|study|important"
                       r"|parts?|chapters?|units?|what'?s in)\b", re.IGNORECASE)
+DROP_RE = re.compile(r"\b(drop|reject|remove|skip|swap|replace|instead|get rid of|don'?t want|not take)\b",
+                     re.IGNORECASE)
 REQUEST_RE = re.compile(r"\b(take|add|register|enrol+|drop|swap|instead|fits?)\b|\bwhy\b", re.IGNORECASE)
 OFF_TOPIC_REPLIES = [   # a different wording if the previous reply was also an off-topic refusal
     "I'm your study buddy, so I'll stick to your courses, your plan and learning questions.",
@@ -47,6 +50,7 @@ def fallback_intent(message):
               "resume" if RESUME_RE.search(m) else
               "what_if_cpi" if cpi else
               "explain_item" if codes and re.search(r"\bwhy\b", m) else
+              "drop_course" if codes and DROP_RE.search(m) else
               "request_course" if codes or "minor" in m else
               "show_plan" if "plan" in m else
               "greeting" if GREETING_RE.match(m) else
@@ -197,6 +201,9 @@ class Chat:
         if WELLBEING_RE.search(message):     # code wins: never answer distress with a refusal
             intent["intent"] = "wellbeing"
             return intent
+        if intent["course_codes"] and DROP_RE.search(message):     # "drop ME3101", "swap CS2207 for MA2206"
+            intent["intent"] = "drop_course"
+            return intent
         course = self.mentioned_course(message)
         about_content = TOPIC_RE.search(message) and not REQUEST_RE.search(message)
         if course and (about_content or (intent["intent"] in ("side_question", "off_topic")
@@ -240,6 +247,65 @@ class Chat:
             reply, _ = self.on_request_course(again, "")
             return f"Last time {last['recall']}. Here's where that stands:\n{reply}", None
         return f"Last time {last['recall']}. Want to see your plan, or check a course?", None
+
+    # --- dropping / rejecting / swapping a course ----------------------------
+
+    def on_drop_course(self, intent, message):
+        """Code decides. Core: compulsory. IDE: show the other options for that slot, each re-checked.
+        Overload / self-study: optional. Nothing is saved."""
+        credit = {i["code"]: i for i in self.plan["items"] if i["slot"] != "self-study"}
+        codes = intent["course_codes"]
+        drop = next((c for c in codes if c in credit), None)
+        if drop is None:
+            study = next((i for i in self.plan["items"] if i["slot"] == "self-study" and i["code"] in codes), None)
+            if study:
+                gap = study["reasons"][0].split(":", 1)[1]
+                return (f"The {study['code']} self-study is optional and earns no credit, so yes, you can skip it. "
+                        f"It is there for your {gap} gap, so keep some of it if you can."), None
+            return f"{' and '.join(codes)} is not in your plan, so there is nothing to drop.", None
+        item, course = credit[drop], self.kb["courses"][drop]
+        replacement = next((c for c in codes if c != drop), None)
+        recall = f"we looked at {'swapping ' + drop + ' for ' + replacement if replacement else 'dropping ' + drop}"
+        event = self.event("plan", recall.replace("we looked at ", "asked about "), recall)
+
+        if item["slot"] == "core":
+            without = [i for i in self.plan["items"] if i is not item]
+            broken = [p for r in check_plan(without, self.student, self.kb, self.plan["cpi"])
+                      if not r["ok"] and r["kind"] == "hard" for p in r["problems"]]
+            return (f"No: {drop} {course['title']} is compulsory Mechanical core in Semester {item['semester']} "
+                    f"(source: {', '.join(item['sources'])}), so it can't be dropped. Without it, the rule checker "
+                    f"reports:\n" + "\n".join(f"  - {p}" for p in broken)), event
+
+        if item["slot"].startswith("IDE"):
+            slot, sem = item["slot"], item["semester"]
+            options = [c for c, v in sorted(self.kb["courses"].items())
+                       if v["slot"].get("ide") == slot and c != drop and v["available_to_me"]
+                       and sem in v["offered_in"]["semesters"] and v["dept"] != self.student["department"]]
+            if replacement and replacement not in options:
+                options = [replacement] + options
+            if not options:
+                return (f"{drop} fills your {slot} slot in Semester {sem}, and an IDE there is required (R2). "
+                        f"It is the only {slot} course in my knowledge base, so it stays."), event
+            lines = [f"{drop} fills your {slot} slot in Semester {sem}; you need exactly one {slot} there (R2). "
+                     f"Options, each checked against the rules (your saved plan does not change):"]
+            for alt in options:
+                swapped = [i for i in self.plan["items"] if i is not item] + [{"code": alt, "semester": sem, "slot": slot}]
+                results = check_plan(swapped, self.student, self.kb, self.plan["cpi"])
+                title = self.kb["courses"].get(alt, {}).get("title", "")
+                if hard_ok(results):
+                    clash = sorted(overlaps(alt, self.kb) & {i["code"] for i in self.plan["items"]})
+                    note = f", but it repeats {', '.join(clash)}" if clash else ""
+                    lines.append(f"  ✔ {alt} {title}: passes every hard rule{note}.")
+                else:
+                    lines.append(f"  ✘ {alt} {title}: fails {', '.join(failed_ids(results))}.")
+            lines.append(f"I chose {drop} because: {template_why(item, self.kb, self.student)}")
+            return "\n".join(lines), event
+
+        # overload: optional by definition (R4 extra course)
+        without = [i for i in self.plan["items"] if i is not item]
+        ok = hard_ok(check_plan(without, self.student, self.kb, self.plan["cpi"]))
+        return (f"{drop} is an optional overload course, so yes: without it the plan "
+                f"{'still passes every hard rule' if ok else 'fails a rule'}."), event
 
     def on_request_course(self, intent, message):
         codes = intent["course_codes"]

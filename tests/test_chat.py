@@ -382,3 +382,32 @@ def test_unrelated_side_question_has_no_follow_up(conn, kb, tmp_path, monkeypatc
                            "side_question": "The Pythagorean theorem relates the sides of a right triangle."})
     reply, _ = chat.handle("what is the pythagorean theorem?")
     assert reply == "The Pythagorean theorem relates the sides of a right triangle."
+
+
+def test_dropping_a_core_course_is_refused_with_source(chat, conn):
+    before = saved_items(conn)
+    reply, intent = chat.handle("can I drop ME3101?")
+    assert intent == "drop_course"
+    assert reply.startswith("No: ME3101 Data Analytics and Machine Learning Tools for Engineers is compulsory "
+                            "Mechanical core in Semester 5 (source: ME p.2, ME p.46)")
+    assert "already in your plan" not in reply
+    assert saved_items(conn) == before
+
+
+def test_dropping_me2204_also_shows_the_prerequisite_break(chat):
+    reply, _ = chat.handle("I want to reject ME2204")
+    assert "compulsory" in reply and "ME3101 in Semester 5 needs ME2204" in reply
+
+
+def test_swapping_an_ide_rechecks_the_other_options(chat, conn):
+    before = saved_items(conn)
+    reply, intent = chat.handle("can I swap CS2207 for MA2206?")
+    assert intent == "drop_course"
+    assert "you need exactly one IDE-I there (R2)" in reply
+    assert "✔ MA2206 Introduction to Numerical Methods: passes every hard rule, but it repeats ME3105." in reply
+    assert saved_items(conn) == before
+
+
+def test_dropping_the_only_ide_option(chat):
+    reply, _ = chat.handle("can I remove CS3106")
+    assert "an IDE there is required (R2)" in reply and "stays" in reply
