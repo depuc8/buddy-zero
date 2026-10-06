@@ -411,3 +411,33 @@ def test_swapping_an_ide_rechecks_the_other_options(chat, conn):
 def test_dropping_the_only_ide_option(chat):
     reply, _ = chat.handle("can I remove CS3106")
     assert "an IDE there is required (R2)" in reply and "stays" in reply
+
+
+@pytest.mark.parametrize("message, shown", [("what if my cpi were 15", "15"), ("what if my CPI was -3", "-3"),
+                                            ("what if cpi is nan", "nan")])
+def test_out_of_range_cpi_is_refused_kindly(chat, conn, message, shown):
+    before = saved_items(conn)
+    reply, intent = chat.handle(message)
+    assert intent == "what_if_cpi"
+    assert reply == f"A CPI runs from 0 to 10, so I can't plan for {shown}. Try a value like 8.1."
+    assert saved_items(conn) == before
+
+
+def test_llm_cpi_out_of_range_is_also_refused(conn, kb, tmp_path, monkeypatch):
+    chat, _ = online_chat(conn, kb, tmp_path, monkeypatch,
+                          {"intent": json.dumps({"intent": "what_if_cpi", "cpi": 15})})
+    assert chat.handle("what if my grades were perfect and then some")[0].startswith("A CPI runs from 0 to 10")
+
+
+@pytest.mark.parametrize("value", ["15", "-3", "nan", "inf", "abc"])
+def test_cli_rejects_bad_cpi(value, capsys):
+    from buddy.__main__ import main
+    with pytest.raises(SystemExit) as e:
+        main(["plan", "--offline", "--cpi", value])
+    assert e.value.code == 2 and "CPI must be a number from 0 to 10" in capsys.readouterr().err
+
+
+def test_valid_cpi_bounds():
+    from buddy.cpi import valid_cpi
+    assert valid_cpi("8.1") == 8.1 and valid_cpi(0) == 0.0 and valid_cpi(10) == 10.0
+    assert valid_cpi(10.01) is None and valid_cpi(-0.5) is None and valid_cpi("x") is None

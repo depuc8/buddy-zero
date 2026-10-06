@@ -5,12 +5,21 @@ import sys
 from dotenv import load_dotenv
 
 from buddy import chat, db
+from buddy.cpi import CPI_MAX, CPI_MIN, valid_cpi
 from buddy.explain import llm_whys
 from buddy.kb import KBError, load_kb
 from buddy.llm import LLM
 from buddy.planner import plan_for
 from buddy.render import render_plan, startup_logo, type_delay_ms
 from buddy.rules import failed_ids, hard_ok
+
+
+def cpi_arg(text):
+    """argparse type for --cpi: a real number from 0 to 10."""
+    cpi = valid_cpi(text)
+    if cpi is None:
+        raise argparse.ArgumentTypeError(f"CPI must be a number from {CPI_MIN:g} to {CPI_MAX:g}, got {text!r}")
+    return cpi
 
 
 def load_student_or_exit(conn, student_id):
@@ -57,7 +66,7 @@ def main(argv=None):
     sub = parser.add_subparsers(dest="command", required=True)
     p = sub.add_parser("plan", help="print the profile, the multi-semester plan and the rule checks")
     p.add_argument("--student", default="S01")
-    p.add_argument("--cpi", type=float, help="what-if: plan as if the CPI were this value")
+    p.add_argument("--cpi", type=cpi_arg, help="what-if: plan as if the CPI were this value (0-10)")
     c = sub.add_parser("chat", help="multi-turn chat with memory")
     c.add_argument("--student", default="S01")
     c.add_argument("--no-logo", action="store_true", help="do not print the logo at the start")

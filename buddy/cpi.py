@@ -4,6 +4,18 @@ CPI = sum(credits_i * grade_point_i) / sum(credits_i), rounded to 2 decimals.
 We only know the student's CPI and credits so far, so the grade-points earned
 so far are cpi * credits (exact enough: the CPI is itself rounded to 2 dp).
 """
+import math
+
+CPI_MIN, CPI_MAX = 0.0, 10.0      # grade points run 0 (F) to 10 (AA), Ordinance 13.1
+
+
+def valid_cpi(value):
+    """The CPI as a float if it is a real number in 0-10, else None (15, -3, nan, 'abc')."""
+    try:
+        v = float(value)
+    except (TypeError, ValueError):
+        return None
+    return v if math.isfinite(v) and CPI_MIN <= v <= CPI_MAX else None
 
 
 def cpi_after(cpi_now, credits_now, spi, credits_new):

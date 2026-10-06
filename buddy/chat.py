@@ -8,6 +8,7 @@ Nothing typed in the chat can change the rules or the plan: rules are code.
 import re
 
 from buddy import db
+from buddy.cpi import CPI_MAX, CPI_MIN, valid_cpi
 from buddy.context import INTENTS, build_context
 from buddy.explain import explain_entries, item_key, template_why, with_options
 from buddy.llm import unknown_codes
@@ -28,6 +29,7 @@ TOPIC_RE = re.compile(r"\b(focus|portion|topics?|syllabus|covers?|covered|revise
                       r"|parts?|chapters?|units?|what'?s in)\b", re.IGNORECASE)
 DROP_RE = re.compile(r"\b(drop|reject|remove|skip|swap|replace|instead|get rid of|don'?t want|not take)\b",
                      re.IGNORECASE)
+CPI_NUMBER_RE = re.compile(r"cpi\D{0,12}?(-?\d+(?:\.\d+)?|nan|inf)", re.IGNORECASE)
 REQUEST_RE = re.compile(r"\b(take|add|register|enrol+|drop|swap|instead|fits?)\b|\bwhy\b", re.IGNORECASE)
 OFF_TOPIC_REPLIES = [   # a different wording if the previous reply was also an off-topic refusal
     "I'm your study buddy, so I'll stick to your courses, your plan and learning questions.",
@@ -43,7 +45,7 @@ def fallback_intent(message):
     """Deterministic parser, used when the LLM is offline or returns junk."""
     m = message.lower().strip()
     codes = CODE_RE.findall(message.upper())
-    cpi = re.search(r"cpi\D{0,12}(\d+(?:\.\d+)?)", m)
+    cpi = CPI_NUMBER_RE.search(m)
     sem = re.search(r"sem(?:ester)?\s*(\d)", m)
     intent = ("quit" if m in QUIT_WORDS else
               "wellbeing" if WELLBEING_RE.search(m) else
@@ -57,7 +59,7 @@ def fallback_intent(message):
               "side_question" if m.endswith("?") else
               "off_topic")
     return {"intent": intent, "course_codes": codes, "semester": int(sem.group(1)) if sem else None,
-            "cpi": float(cpi.group(1)) if cpi else None}
+            "cpi": float(cpi.group(1)) if cpi else None}     # range is checked in on_what_if_cpi
 
 
 def clean_intent(raw, message, kb):
@@ -69,7 +71,7 @@ def clean_intent(raw, message, kb):
     sem, cpi = raw.get("semester"), raw.get("cpi")
     return {"intent": raw["intent"], "course_codes": list(dict.fromkeys(codes)),
             "semester": sem if isinstance(sem, int) and 1 <= sem <= 8 else None,
-            "cpi": float(cpi) if isinstance(cpi, (int, float)) and 0 <= cpi <= 10 else None}
+            "cpi": float(cpi) if isinstance(cpi, (int, float)) and not isinstance(cpi, bool) else None}
 
 
 def short_option(alt):
@@ -358,9 +360,14 @@ class Chat:
                 f"options: {', '.join(short_option(a) for a in entry['alternatives']) or 'none'}")
 
     def on_what_if_cpi(self, intent, message):
-        cpi = intent["cpi"]
-        if cpi is None:
+        typed = CPI_NUMBER_RE.search(message)            # code reads the number too, so the LLM can't hide a bad one
+        raw = typed.group(1) if typed else intent["cpi"]
+        if raw is None:
             return "Which CPI should I try? For example: 'what if my CPI were 8.1?'", None
+        cpi = valid_cpi(raw)
+        if cpi is None:
+            return (f"A CPI runs from {CPI_MIN:g} to {CPI_MAX:g}, so I can't plan for {raw}. "
+                    f"Try a value like 8.1."), None
         alt = plan_for(self.student, self.kb, cpi=cpi)
         now = {(i["code"], i["semester"]) for i in self.plan["items"]}
         new = [i for i in alt["items"] if (i["code"], i["semester"]) not in now]
