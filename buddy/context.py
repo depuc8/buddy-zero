@@ -68,8 +68,9 @@ def build_context(purpose, **data):
         rows = data["rows"]          # prepared by explain.py: key, code, reasons, template facts
         system = (PERSONA + " For each entry, write 1-2 short, warm sentences to the student explaining why it is "
                   "there (or why it is not possible), using only the given reasons and facts. Keep every number, "
-                  "semester, warning and trade-off. CLOSES_GAP means the course covers the gap in depth; HELPS_WITH_GAP "
-                  "means it only touches on it: say 'helps with' or 'touches on', never 'closes' or 'fills'. "
+                  "semester, warning and trade-off. CLOSES_GAP means the course covers several of the gap's topics; HELPS_WITH_GAP "
+                  "means it only touches on it: say 'helps with' or 'touches on', never 'closes', 'fills', 'in depth' "
+                  "or 'masters'. "
                   "Reply with ONLY a JSON object mapping each key to its text, "
                   f"with exactly these keys: {compact([r['key'] for r in rows])}")
         payload = {"student": profile_facts(data["diag"]), "entries": rows}

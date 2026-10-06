@@ -137,3 +137,14 @@ def test_self_study_lists_the_matching_syllabus_topics(student, kb):
     assert "ordinary differential equations" not in study["MA1201"]
     skip = next(s for s in plan["skips"] if s["code"] == "MA1101")
     assert skip["reasons"] == ["REVISED_IN_SELF_STUDY"]
+
+
+def test_fixed_text_does_not_overclaim(student, kb):
+    from buddy.explain import TEMPLATES, conflict_notice
+    from buddy.render import render_plan
+    plan = plan_for(student, kb)
+    text = render_plan(plan, student, kb) + " ".join(TEMPLATES.values())
+    text += conflict_notice(plan["diagnosis"]["conflicts"][0])
+    for phrase in ("in depth", "close it", "masters", "fully covers"):
+        assert phrase not in text.lower(), phrase
+    assert "It covers several probability and statistics topics, one of your gaps." in text

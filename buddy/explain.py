@@ -16,7 +16,7 @@ CLOSES_WORDS = re.compile(r"\b(clos|fill)(es|s|ed|ing)?\b[^.]{0,60}\bgaps?\b", r
 TEMPLATES = {
     "CORE": "Compulsory Mechanical core course in Semester {semester}.",
     "UNLOCKS": "It is the official prerequisite for {arg_title}.",
-    "CLOSES_GAP": "It covers {arg} in depth, one of your gaps.",
+    "CLOSES_GAP": "It covers several {arg} topics, one of your gaps.",
     "HELPS_WITH_GAP": "It touches on {arg}, one of your gaps, so it helps with it a little.",
     "GOAL": "It builds {arg}, which your ML goal needs.",
     "ONLY_OPTION": "It is the only {arg} course in the knowledge base for this semester.",
@@ -95,7 +95,7 @@ def conflict_notice(skill):
     if claim:
         return (f"You told me \"{claim}\", and that may well be true today. But your {skill['decided_by']} "
                 f"record ({decider['value']}) is stronger evidence, so I plan {skill['skill']} as a gap "
-                f"for now, with self-study to close it.")
+                f"for now, with self-study to work on it.")
     return (f"Your evidence for {skill['skill']} disagrees; I go with the {skill['decided_by']} "
             f"result ({decider['value']}).")
 

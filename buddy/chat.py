@@ -552,7 +552,7 @@ class Chat:
         study = [i for i in self.plan["items"] if i["slot"] == "self-study"]
         if study:
             sem = study[0]["semester"]
-            closed_by = {}      # gap -> course this semester that covers it in depth
+            closed_by = {}      # gap -> course this semester with CLOSES_GAP for it (several matching topics)
             for i in self.plan["items"]:
                 for r in i["reasons"]:
                     if i["semester"] == sem and i["slot"] != "self-study" and r.startswith("CLOSES_GAP:"):
@@ -564,7 +564,7 @@ class Chat:
             later = [i for i in study if i is not keep and skill_of[i["code"]] in closed_by]
             if later:
                 lighter += " and leave " + ", ".join(
-                    f"{skill_of[i['code']]} for later, since {closed_by[skill_of[i['code']]]} covers it in depth "
+                    f"{skill_of[i['code']]} for later, since {closed_by[skill_of[i['code']]]} covers several of its topics "
                     f"this semester" for i in later)
             reply.append(f"One concrete thing: your plan has {self.plan['diagnosis']['self_study_hours']} h/week "
                          f"of self-study. If that feels like too much, a lighter version is to {lighter}. "
