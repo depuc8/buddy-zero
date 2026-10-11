@@ -52,7 +52,7 @@ def cmd_chat(kb, args):
 
 
 def cmd_reset(kb, args):
-    conn = db.open_db(kb)
+    conn = db.rebuild(kb)
     db.reset(conn, kb)
     counts = {t: conn.execute(f"SELECT COUNT(*) FROM {t}").fetchone()[0]
               for t in ("students", "completed_courses", "facts")}
@@ -87,6 +87,8 @@ def main(argv=None):
         {"plan": cmd_plan, "chat": cmd_chat, "reset": cmd_reset}[args.command](kb, args)
     except KeyboardInterrupt:      # Ctrl+C outside the chat loop (e.g. while waiting for the LLM)
         sys.exit("\nStopped.")
+    except db.DBError as e:
+        sys.exit(f"Cannot start: {e}")
 
 
 if __name__ == "__main__":

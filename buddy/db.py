@@ -6,6 +6,7 @@ conversation turns, a rolling summary, saved plans, and the LLM response cache.
 """
 import json
 import sqlite3
+from pathlib import Path
 
 from buddy.kb import DATA_DIR
 
@@ -52,17 +53,38 @@ def trust_for(source, kb):
     return kb["profile"]["trust_policy"][source]["trust"]
 
 
+class DBError(Exception):
+    """The database file is damaged; `python -m buddy reset` rebuilds it."""
+
+
 def connect(path=DB_PATH):
-    conn = sqlite3.connect(path)
-    conn.row_factory = sqlite3.Row
-    conn.executescript(SCHEMA)
-    return conn
+    try:
+        conn = sqlite3.connect(path)
+        conn.row_factory = sqlite3.Row
+        conn.executescript(SCHEMA)
+        return conn
+    except sqlite3.DatabaseError as e:
+        raise DBError(f"{path} is damaged or not a database ({e}). "
+                      f"Run `python -m buddy reset` to rebuild it from the seed files.")
+
+
+def rebuild(kb, path=DB_PATH):
+    """For reset: if the file is damaged, delete it and start again from the seed."""
+    try:
+        return open_db(kb, path)
+    except DBError:
+        Path(path).unlink(missing_ok=True)
+        return open_db(kb, path)
 
 
 def open_db(kb, path=DB_PATH):
     """Open the DB at startup; seed it from the JSON if it is empty."""
     conn = connect(path)
-    if conn.execute("SELECT COUNT(*) FROM students").fetchone()[0] == 0:
+    try:
+        empty = conn.execute("SELECT COUNT(*) FROM students").fetchone()[0] == 0
+    except sqlite3.DatabaseError as e:
+        raise DBError(f"{path} is damaged ({e}). Run `python -m buddy reset` to rebuild it from the seed files.")
+    if empty:
         seed(conn, kb)
     return conn
 

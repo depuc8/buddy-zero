@@ -7,6 +7,7 @@ code never reads them and they never reach the LLM.
 """
 import json
 import re
+from contextlib import contextmanager
 from pathlib import Path
 
 DATA_DIR = Path(__file__).resolve().parent.parent / "data"
@@ -43,31 +44,52 @@ def load_kb(data_dir=DATA_DIR):
         except (OSError, json.JSONDecodeError) as e:
             raise KBError(f"cannot read {path.name}: {e}")
 
-    kb = {
-        "courses": {c["code"]: c for c in raw["courses"]["courses"]},
-        "rules": {r["id"]: r for r in raw["rules"]["rules"]},
-        "reference": raw["rules"]["reference_data"],
-        "sources": raw["sources"]["sources"],
-        "profile": raw["student_profile"],
-        "policy": raw["policy"],
-    }
     errors, warnings = [], []
+    kb = {"profile": raw["student_profile"], "policy": raw["policy"]}
+    with field_errors("courses.json"):
+        kb["courses"] = {c["code"]: c for c in raw["courses"]["courses"]}
+    with field_errors("rules.json"):
+        kb["rules"] = {r["id"]: r for r in raw["rules"]["rules"]}
+        kb["reference"] = raw["rules"]["reference_data"]
+    with field_errors("sources.json"):
+        kb["sources"] = raw["sources"]["sources"]
     if len(kb["courses"]) != len(raw["courses"]["courses"]):
         errors.append("courses.json: duplicate course codes")
-    check_courses(kb, errors, warnings)
-    check_rules(kb, errors)
-    check_profile(kb, errors)
-    check_policy(kb, errors)
+    with field_errors("courses.json"):
+        check_courses(kb, errors, warnings)
+    with field_errors("rules.json"):
+        check_rules(kb, errors)
+    with field_errors("student_profile.json"):
+        check_profile(kb, errors)
+    with field_errors("policy.json"):
+        check_policy(kb, errors)
     if errors:
         raise KBError("data validation failed:\n  - " + "\n  - ".join(errors))
     kb["warnings"] = warnings
     return kb
 
 
+@contextmanager
+def field_errors(filename):
+    """Turn a missing field or a wrong type deep inside a file into a readable KBError."""
+    try:
+        yield
+    except KeyError as e:
+        raise KBError(f"{filename}: missing field {e}")
+    except (TypeError, ValueError, AttributeError) as e:
+        raise KBError(f"{filename}: a field has the wrong type ({e})")
+
+
 def check_sources(where, source_list, kb, errors):
+    """Every course and rule must cite at least one known source with a PDF page."""
+    if not isinstance(source_list, list) or not source_list:
+        errors.append(f"{where}: needs at least one source")
+        return
     for s in source_list:
         if s.get("src") not in kb["sources"]:
             errors.append(f"{where}: unknown source key {s.get('src')!r}")
+    if not any(isinstance(s.get("pdf_page"), int) for s in source_list):
+        errors.append(f"{where}: no source gives a pdf_page")
 
 
 def check_courses(kb, errors, warnings):
@@ -82,9 +104,11 @@ def check_courses(kb, errors, warnings):
             continue
         if not CODE_PATTERN.match(code):
             errors.append(f"{code}: bad course code format")
-        if c["credits"] <= 0:
-            errors.append(f"{code}: credits must be > 0")
-        if not all(isinstance(s, int) and 1 <= s <= 8 for s in c["offered_in"]["semesters"]):
+        if not isinstance(c["credits"], (int, float)) or c["credits"] <= 0:
+            errors.append(f"{code}: credits must be a number > 0")
+        if not isinstance(c["offered_in"], dict) or not isinstance(c["offered_in"].get("semesters"), list):
+            errors.append(f"{code}: offered_in.semesters must be a list")
+        elif not all(isinstance(s, int) and 1 <= s <= 8 for s in c["offered_in"]["semesters"]):
             errors.append(f"{code}: offered_in.semesters must be 1-8")
         for p in c["official_prerequisites"]:
             if p not in courses:

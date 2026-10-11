@@ -74,3 +74,32 @@ def test_one_way_overlap_is_only_a_warning(data_copy):
     edit(data_copy, "courses", lambda d: course(d, "ME3105").update(overlaps_with=[]))
     kb = load_kb(data_copy)
     assert any("MA2206 -> ME3105" in w for w in kb["warnings"])
+
+
+@pytest.mark.parametrize("file, change, message", [
+    ("courses", lambda d: d["courses"][0].pop("code"), "courses.json: missing field 'code'"),
+    ("courses", lambda d: course(d, "CS2207").update(credits="three"), "CS2207: credits must be a number"),
+    ("courses", lambda d: course(d, "CS2207").update(offered_in={"basis": "x"}), "offered_in.semesters must be a list"),
+    ("courses", lambda d: course(d, "CS2207").update(source=[]), "CS2207: needs at least one source"),
+    ("courses", lambda d: course(d, "CS2207").update(source=[{"src": "CSE"}]), "CS2207: no source gives a pdf_page"),
+    ("rules", lambda d: d["rules"][0].update(source=[]), "R1_PREREQ: needs at least one source"),
+    ("policy", lambda d: d.pop("gap_match"), "policy.json: missing field 'gap_match'"),
+    ("student_profile", lambda d: d["student"].pop("cpi"), "student_profile.json: missing field 'cpi'"),
+])
+def test_broken_data_gives_a_clear_kberror(data_copy, file, change, message):
+    edit(data_copy, file, change)
+    with pytest.raises(KBError) as e:
+        load_kb(data_copy)
+    assert message in str(e.value)
+
+
+def test_corrupt_database_gives_a_one_line_message_and_reset_rebuilds_it(tmp_path):
+    from buddy import db
+    path = tmp_path / "buddy.db"
+    path.write_bytes(b"this is not a sqlite file" * 100)
+    kb = load_kb()
+    with pytest.raises(db.DBError) as e:
+        db.open_db(kb, path)
+    assert "python -m buddy reset" in str(e.value) and "\n" not in str(e.value)
+    conn = db.rebuild(kb, path)
+    assert db.load_student(conn, "S01")["cpi"]["value"] == 7.42
