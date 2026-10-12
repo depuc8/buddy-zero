@@ -13,6 +13,7 @@ import json
 import os
 import random
 import re
+import sys
 import time
 from datetime import datetime, timezone
 from pathlib import Path
@@ -23,8 +24,8 @@ from litellm import completion
 litellm.suppress_debug_info = True
 
 LOG_PATH = Path(__file__).resolve().parent.parent / "logs" / "llm_calls.jsonl"
-TIMEOUT_S = 60
-MAX_ATTEMPTS = 4
+TIMEOUT_S = 20          # per attempt; worst case about 3 x 20 s + backoff, then the template
+MAX_ATTEMPTS = 3
 BACKOFF_BASE_S = 2.0
 PARAMS = {"temperature": 0, "max_tokens": 3000}   # room for reasoning tokens + the JSON
 RETRYABLE = (litellm.RateLimitError, litellm.Timeout, litellm.APIConnectionError,
@@ -125,11 +126,15 @@ class LLM:
                                api_base=self.api_base, timeout=TIMEOUT_S, **PARAMS)
                 usage = {"prompt_tokens": r.usage.prompt_tokens or 0,
                          "completion_tokens": r.usage.completion_tokens or 0}
+                if getattr(r.choices[0], "finish_reason", None) == "length":
+                    # cut off at max_tokens: asking again with the same limit would be cut off again
+                    return None, usage, retries, "truncated: finish_reason=length"
                 return r.choices[0].message.content or "", usage, retries, None
             except RETRYABLE as e:
                 if attempt == MAX_ATTEMPTS - 1:
                     return None, {}, retries, f"gave up after {MAX_ATTEMPTS} attempts: {type(e).__name__}"
                 retries += 1
+                self.progress(f"model is slow, retrying ({attempt + 2}/{MAX_ATTEMPTS})…")
                 self.sleep(BACKOFF_BASE_S * 2 ** attempt + random.uniform(0, 1))   # jitter
             except Exception as e:   # auth, bad request, ...: retrying will not help
                 return None, {}, retries, f"error: {type(e).__name__}"
@@ -182,6 +187,11 @@ class LLM:
         self.log_path.parent.mkdir(parents=True, exist_ok=True)
         with self.log_path.open("a") as f:
             f.write(json.dumps(record) + "\n")
+
+    def progress(self, text):
+        """A dim status line so a slow free model doesn't look like a hang (dim only on a terminal)."""
+        dim = sys.stdout.isatty() and not os.environ.get("NO_COLOR")
+        print(f"\033[2m[buddy] {text}\033[0m" if dim else f"[buddy] {text}", flush=True)
 
     def notice(self, text):
         """Say it once per run, in one line."""

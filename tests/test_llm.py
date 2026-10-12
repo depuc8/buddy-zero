@@ -11,8 +11,8 @@ from buddy.llm import LLM, parse_json, unknown_codes
 MSGS = [{"role": "user", "content": "hi"}]
 
 
-def reply(text, p=10, c=5):
-    return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content=text))],
+def reply(text, p=10, c=5, finish="stop"):
+    return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content=text), finish_reason=finish)],
                            usage=SimpleNamespace(prompt_tokens=p, completion_tokens=c))
 
 
@@ -52,9 +52,11 @@ def timeout():
     return litellm.Timeout("timed out", model="m", llm_provider="openrouter")
 
 
-def test_429_is_retried_with_growing_backoff(client, monkeypatch):
+def test_429_is_retried_with_growing_backoff(client, monkeypatch, capsys):
     calls = script(monkeypatch, rate_limit(), rate_limit(), "hello")
     assert client.ask("side_question", MSGS) == "hello"
+    out = capsys.readouterr().out
+    assert "model is slow, retrying (2/3)…" in out and "model is slow, retrying (3/3)…" in out
     assert len(calls) == 3
     assert len(client.sleeps) == 2 and client.sleeps[1] > client.sleeps[0]
     rec = log_lines(client)[-1]
@@ -124,3 +126,20 @@ def test_parse_json_and_unknown_codes():
     assert parse_json('text {"x": [1]} more {"y": 2}') == ({"x": [1]}, None)
     assert parse_json("")[0] is None
     assert unknown_codes("CS2207 then CS9999 and ME3101", {"CS2207", "ME3101"}) == ["CS9999"]
+
+
+def test_limits_are_short_enough_for_a_live_demo():
+    assert llm_module.TIMEOUT_S == 20 and llm_module.MAX_ATTEMPTS == 3
+
+
+def test_truncated_reply_is_not_re_asked(client, monkeypatch):
+    calls = []
+
+    def fake(**kwargs):
+        calls.append(kwargs)
+        return reply('{"a": "cut off mid-str', finish="length")
+    monkeypatch.setattr(llm_module, "completion", fake)
+    assert client.ask("explain", MSGS, want_json=True) is None
+    assert len(calls) == 1
+    rec = log_lines(client)[-1]
+    assert rec["outcome"] == "truncated: finish_reason=length" and rec["total_tokens"] == 15
