@@ -66,3 +66,15 @@ def test_unlock_table_follows_r4_params(kb):
     kb["rules"]["R4_OVERLOAD"]["params"]["min_cpi"] = 8.5
     rows = cpi.unlock_table(7.42, 66.0, kb, [4, 5, 6, 7])
     assert rows[0]["spi_needed"] > 10 and not rows[0]["possible"]
+
+
+def test_graded_evidence_text_follows_completed_courses(student, kb):
+    la = skill(diagnose(student, kb), "linear algebra")
+    graded = next(e for e in la["evidence"] if e["source"] == "graded")
+    assert graded["value"] == "MA1101 grade CD (5/10)"
+    next(c for c in student["completed_courses"] if c["code"] == "MA1101")["grade"] = "AA"
+    la = skill(diagnose(student, kb), "linear algebra")
+    assert next(e for e in la["evidence"] if e["source"] == "graded")["value"] == "MA1101 grade AA (10/10)"
+    assert la["level"] == "strength" and la["status"] == "confirmed"
+    prog = skill(diagnose(student, kb), "programming fundamentals and data structures")
+    assert prog["evidence"][0]["value"] == "CS1101 grade AB (9/10), CS1201 grade BB (8/10)"

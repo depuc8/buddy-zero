@@ -36,10 +36,23 @@ def fact_level(fact, student, kb):
     return None
 
 
+def evidence_text(fact, student, kb):
+    """Graded evidence that names completed courses is rebuilt from completed_courses + grade_points,
+    so the grade is stored in one place only (no stale hand-written 'grade CD (5/10)')."""
+    if fact["source"] != "graded":
+        return fact["value"]
+    grades = {c["code"]: c["grade"] for c in student["completed_courses"]}
+    codes = [c for c in dict.fromkeys(CODE_RE.findall(fact["value"])) if c in grades]
+    if not codes:
+        return fact["value"]
+    best = max(kb["reference"]["grade_points"].values())
+    return ", ".join(f"{c} grade {grades[c]} ({grade_point(grades[c], kb):g}/{best:g})" for c in codes)
+
+
 def resolve_skill(skill, facts, student, kb):
     """Highest-trust real evidence decides. Self-declared alone = unverified."""
     rank = kb["policy"]["trust_rank"]
-    evidence = [dict(f, level=fact_level(f, student, kb)) for f in facts]
+    evidence = [dict(f, level=fact_level(f, student, kb), value=evidence_text(f, student, kb)) for f in facts]
     real = [e for e in evidence if e["level"] in LEVEL_RANK]
     claims = [e for e in evidence if e["level"] == "claim"]
 

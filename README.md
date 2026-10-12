@@ -63,6 +63,10 @@ Completion counts include the model's reasoning tokens. Cached repeats cost 0 to
 | LLM call log: time, purpose, tokens, latency, cache hit, retries, outcome | `logs/llm_calls.jsonl` | one JSON line per call |
 | Problem statements | `docs/` | |
 
+**To change data:** edit `data/*.json`, then run `python -m buddy reset` to apply. The student profile is
+copied into `data/buddy.db` at the first run, so edits to `student_profile.json` only take effect after a reset.
+Grades live only in `completed_courses`; the graded evidence text is rebuilt from them.
+
 Keys starting with `_` in the JSON files are notes for humans; the loader drops them, so code never
 reads them and they never reach the LLM.
 
