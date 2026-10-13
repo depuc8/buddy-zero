@@ -77,9 +77,9 @@ def clean_intent(raw, message, kb):
 def short_option(alt):
     """'IF_SPI:8.62:7' -> 'Sem 7 if SPI >= 8.62', for the rolling summary."""
     key, _, arg = alt.partition(":")
-    if key == "IF_SPI":
+    if key in ("IF_SPI", "IF_SPI_APPROVAL"):
         spi, sem = arg.split(":")
-        return f"Sem {sem} if SPI >= {spi}"
+        return f"Sem {sem} if SPI >= {spi}" + (" (needs DAPC approval)" if key == "IF_SPI_APPROVAL" else "")
     return {"COVERED_BY": f"{arg} covers similar ground", "PLANNED_IN": f"planned in Sem {arg}"}.get(key, alt)
 
 

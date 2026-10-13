@@ -83,8 +83,8 @@ def test_yes_to_the_offer_shows_that_semester(chat):
 def test_what_if_shows_unlocked_overload_without_saving(chat, conn):
     before = saved_items(conn)
     reply, _ = chat.handle("what if my CPI were 8.1")
-    assert "+ CS3103 Machine Learning in Semester 5" in reply
-    assert "DAPC approval" in reply
+    assert "+ CS3103 Machine Learning in Semester 7" in reply
+    assert "Semester 5 is also possible with DAPC approval" in reply
     assert saved_items(conn) == before
 
 

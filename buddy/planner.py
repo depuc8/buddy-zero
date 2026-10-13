@@ -139,16 +139,36 @@ def make_plan(student, diag, kb, cpi, requests):
     requested = {r["code"] for r in requests}
     minor = [c for c in sorted(courses) if courses[c]["category"] == "minor_aids" and c not in done]
     if cpi >= r4["min_cpi"]:
+        # 3a. A requested course goes in its best semester: one that needs no DAPC approval (R6) and does not
+        #     sit beside the core course it overlaps; earliest wins ties. Earlier options are mentioned.
+        for code in sorted(requested & set(minor)):
+            c = courses[code]
+            sems = [s for s in c["offered_in"]["semesters"] if s in planning and s >= r4["min_semester"]]
+            if not c["available_to_me"] or not sems:
+                continue
+            best = min(sems, key=lambda s: (needs_approval(s, kb), beside_overlap(code, s, items, kb), s))
+            reasons = ["REQUESTED"] + skill_reasons(c, diag, kb)
+            reasons += [f"OVERLAPS:{x}" for x in sorted(overlaps(code, kb) & fixed)]
+            for s in sems:
+                if s < best and needs_approval(s, kb):
+                    reasons.append(f"EARLIER_WITH_APPROVAL:{s}")
+                if s < best and beside_overlap(code, s, items, kb):
+                    reasons.append(f"EARLIER_BESIDE_OVERLAP:{s}")
+                if s > best:
+                    reasons.append(f"ALSO_OFFERED:{s}")
+            items.append(new_item(code, best, "overload", kb, reasons))
+        # 3b. Fill the other overload places with unrequested courses that don't repeat anything.
         for sem in planning:
             if sem < r4["min_semester"]:
                 continue
+            used = sum(1 for i in items if i["semester"] == sem and i["slot"] == "overload")
             taken = {i["code"] for i in items}
             cands = [courses[c] for c in minor
                      if c not in taken and courses[c]["available_to_me"]
                      and sem in courses[c]["offered_in"]["semesters"]
                      and (c in requested or not overlaps(c, kb) & fixed)]
             ranked = sorted(cands, key=lambda c: (c["code"] not in requested, -score(c, diag, kb, fixed), c["code"]))
-            for c in ranked[:r4["max_extra_courses_per_semester"]]:
+            for c in ranked[:r4["max_extra_courses_per_semester"] - used]:
                 reasons = (["REQUESTED"] if c["code"] in requested else []) + skill_reasons(c, diag, kb)
                 reasons += [f"OVERLAPS:{x}" for x in sorted(overlaps(c["code"], kb) & fixed)]
                 reasons += [f"ALSO_OFFERED:{s}" for s in c["offered_in"]["semesters"]
@@ -165,7 +185,7 @@ def make_plan(student, diag, kb, cpi, requests):
             not_possible.append({"code": code, "title": courses[code]["title"], "reasons": ["R4_OVERLOAD"],
                                  "problems": [f"overload (an extra course such as an AI&DS minor course) needs "
                                               f"CPI >= {r4['min_cpi']}; CPI is {cpi}"],
-                                 "alternatives": spi_paths(courses[code], unlock)})
+                                 "alternatives": spi_paths(courses[code], unlock, kb)})
 
     # 4. Recommended background: soft warnings only, quoting the syllabus evidence.
     for it in items:
@@ -232,10 +252,24 @@ def background_status(code, earlier, student, kb):
     return "MISSING_BACKGROUND"
 
 
-def spi_paths(course, unlock):
-    """Semesters where this course runs and the CPI path would unlock overload."""
-    return [f"IF_SPI:{row['spi_needed']}:{row['unlocks_overload_in']}" for row in unlock
-            if row["possible"] and row["unlocks_overload_in"] in course["offered_in"]["semesters"]]
+def needs_approval(sem, kb):
+    """Would one overload course in this semester go over the R6 lecture-course limit?"""
+    base = kb["reference"]["mechanical_lecture_course_counts"][str(sem)]
+    return base + 1 > kb["rules"]["R6_COURSE_COUNT"]["params"]["max_lecture_courses"]
+
+
+def beside_overlap(code, sem, items, kb):
+    """Is a core course that this course overlaps in the same semester?"""
+    return bool(overlaps(code, kb) & {i["code"] for i in items if i["semester"] == sem and i["slot"] == "core"})
+
+
+def spi_paths(course, unlock, kb):
+    """Semesters where this course runs and the CPI path would unlock overload; lowest SPI first.
+    A semester where it would need DAPC approval (R6) is marked IF_SPI_APPROVAL."""
+    rows = sorted((r for r in unlock if r["possible"] and r["unlocks_overload_in"] in course["offered_in"]["semesters"]),
+                  key=lambda r: r["spi_needed"])
+    return [f"{'IF_SPI_APPROVAL' if needs_approval(r['unlocks_overload_in'], kb) else 'IF_SPI'}:"
+            f"{r['spi_needed']}:{r['unlocks_overload_in']}" for r in rows]
 
 
 def check_requests(requests, items, student, kb, cpi, unlock):
@@ -273,7 +307,7 @@ def check_requests(requests, items, student, kb, cpi, unlock):
             entry["alternatives"].append(f"PLANNED_IN:{planned[0]['semester']}")
         core_now = {i["code"] for i in items if i["slot"] == "core"}
         entry["alternatives"] += [f"COVERED_BY:{x}" for x in sorted(overlaps(code, kb) & core_now)]
-        entry["alternatives"] += spi_paths(course, unlock)
+        entry["alternatives"] += spi_paths(course, unlock, kb)
         out.append(entry)
     return out
 

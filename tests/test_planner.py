@@ -55,20 +55,29 @@ def test_cs3103_request_is_refused_with_reasons_and_options(student, kb):
     req = plan["not_possible"][0]
     assert (req["code"], req["semester"], req["requested"]) == ("CS3103", 4, True)
     assert req["reasons"] == ["KB_NOT_OFFERED", "R4_OVERLOAD"]
-    assert req["alternatives"] == ["COVERED_BY:ME3101", "IF_SPI:9.82:5", "IF_SPI:8.62:7"]
+    assert req["alternatives"] == ["COVERED_BY:ME3101", "IF_SPI:8.62:7", "IF_SPI_APPROVAL:9.82:5"]
 
 
 def test_what_if_cpi_8_1_unlocks_overload(student, kb):
     plan = plan_for(student, kb, cpi=8.1)
     assert hard_ok(plan["checks"])
     over = [(i["semester"], i["code"]) for i in plan["items"] if i["slot"] == "overload"]
-    assert over == [(5, "CS3103"), (6, "CS3202")]
+    # CS3103 goes to Sem 7: Sem 5 would need DAPC approval (R6) and sits beside ME3101, which it overlaps
+    assert over == [(6, "CS3202"), (7, "CS3103")]
     cs3103 = by_code(plan)[("CS3103", "overload")]
-    assert {"REQUESTED", "OVERLAPS:ME3101", "ALSO_OFFERED:7", "WEAK_BACKGROUND:MA1201"} <= set(cs3103["reasons"])
+    assert {"REQUESTED", "OVERLAPS:ME3101", "EARLIER_WITH_APPROVAL:5", "EARLIER_BESIDE_OVERLAP:5",
+            "WEAK_BACKGROUND:MA1201"} <= set(cs3103["reasons"])
     assert {"code": "CS2103", "title": "Artificial Intelligence Concepts",
             "reasons": ["REPEATS:ME3101"]} in plan["skips"]
-    assert failed_ids(plan["checks"], "soft") == ["R6_COURSE_COUNT"]
+    assert failed_ids(plan["checks"], "soft") == []          # no R6 approval needed any more
     assert plan["unlock"] == []
+
+
+def test_requested_overload_goes_to_sem_5_if_that_is_the_only_option(student, kb):
+    kb["courses"]["CS3103"]["offered_in"]["semesters"] = [5]
+    plan = plan_for(student, kb, cpi=8.1)
+    assert (5, "CS3103") in [(i["semester"], i["code"]) for i in plan["items"] if i["slot"] == "overload"]
+    assert failed_ids(plan["checks"], "soft") == ["R6_COURSE_COUNT"]
 
 
 def test_plan_changes_when_policy_changes(student, kb):

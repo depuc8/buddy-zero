@@ -39,6 +39,12 @@ TEMPLATES = {
     "PLANNED_IN": "Best valid option: it is planned in Semester {arg} instead.",
     "COVERED_BY": "Meanwhile {arg_title} (core) covers similar ground: {overlap}.",
     "IF_SPI": "Possible in Semester {spi_sem} if your average SPI until then is at least {spi}.",
+    "IF_SPI_APPROVAL": "Also possible in Semester {spi_sem} with an average SPI of at least {spi}, but only with "
+                       "DAPC approval (it would go over the usual lecture-course limit).",
+    "EARLIER_WITH_APPROVAL": "Semester {arg} is also possible with DAPC approval (it would go over the usual "
+                             "lecture-course limit).",
+    "EARLIER_BESIDE_OVERLAP": "Semester {semester} is preferred because in Semester {arg} it would sit beside the "
+                              "core course it overlaps.",
 }
 
 
