@@ -410,7 +410,7 @@ def test_swapping_an_ide_rechecks_the_other_options(chat, conn):
 
 def test_dropping_the_only_ide_option(chat):
     reply, _ = chat.handle("can I remove CS3106")
-    assert "an IDE there is required (R2)" in reply and "stays" in reply
+    assert "an IDE there is required (R2)" in reply and "choose any IDE-II you prefer" in reply
 
 
 @pytest.mark.parametrize("message, shown", [("what if my cpi were 15", "15"), ("what if my CPI was -3", "-3"),

@@ -10,7 +10,7 @@ import re
 from buddy import db
 from buddy.cpi import CPI_MAX, CPI_MIN, valid_cpi
 from buddy.context import INTENTS, build_context
-from buddy.explain import explain_entries, item_key, template_why, with_options
+from buddy.explain import SLOT_NOTES, explain_entries, item_key, template_why, with_options
 from buddy.llm import unknown_codes
 from buddy.planner import matching_topics, overlaps, plan_for
 from buddy.rules import check_plan, failed_ids, hard_ok
@@ -286,8 +286,9 @@ class Chat:
             if replacement and replacement not in options:
                 options = [replacement] + options
             if not options:
+                note = SLOT_NOTES.get(slot, f"It is the only {slot} course in my knowledge base, so it stays.")
                 return (f"{drop} fills your {slot} slot in Semester {sem}, and an IDE there is required (R2). "
-                        f"It is the only {slot} course in my knowledge base, so it stays."), event
+                        f"{note}"), event
             lines = [f"{drop} fills your {slot} slot in Semester {sem}; you need exactly one {slot} there (R2). "
                      f"Options, each checked against the rules (your saved plan does not change):"]
             for alt in options:

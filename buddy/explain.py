@@ -48,6 +48,15 @@ TEMPLATES = {
 }
 
 
+# Slot-specific wording for ONLY_OPTION. The Maths IDE-II names are not KB courses (they are not open
+# routes we model); they are quoted from the curriculum's Maths IDE-II list, CUR p.44, as checked by hand.
+SLOT_NOTES = {
+    "IDE-II": "No ML-related IDE-II is available to you: the CSE IDE-II is Computer Graphics, and the Maths IDE-II "
+              "options are Computational Commutative Algebra and PDEs (CUR p.44). CS3106 fills the slot; choose any "
+              "IDE-II you prefer.",
+}
+
+
 def course_title(code, kb):
     c = kb["courses"].get(code)
     return f"{code} {c['title']}" if c else code
@@ -68,6 +77,8 @@ def grade_of(code, student):
 def reason_text(reason, entry, kb, student):
     """One sentence for one reason code such as 'UNLOCKS:ME3101'. Unknown codes give ''."""
     key, _, arg = reason.partition(":")
+    if key == "ONLY_OPTION" and arg in SLOT_NOTES:
+        return SLOT_NOTES[arg]
     if key not in TEMPLATES:
         return ""
     code = entry["code"]

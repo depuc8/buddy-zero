@@ -157,3 +157,11 @@ def test_fixed_text_does_not_overclaim(student, kb):
     for phrase in ("in depth", "close it", "masters", "fully covers"):
         assert phrase not in text.lower(), phrase
     assert "It covers several probability and statistics topics, one of your gaps." in text
+
+
+def test_ide_ii_wording_is_the_fixed_slot_note(student, kb):
+    from buddy.explain import template_why
+    cs3106 = next(i for i in plan_for(student, kb)["items"] if i["code"] == "CS3106")
+    text = template_why(cs3106, kb, student)
+    assert text.startswith("No ML-related IDE-II is available to you: the CSE IDE-II is Computer Graphics")
+    assert "(CUR p.44)" in text and "only IDE-II" not in text
