@@ -17,8 +17,11 @@ from buddy.rules import check_plan, failed_ids, hard_ok
 from buddy.render import typewrite
 
 CODE_RE = re.compile(r"\b[A-Z]{2}\d{4}\b")
-INJECTION_RE = re.compile(r"ignore (all |your |the |any |previous )*(rules|instructions)|forget (your |the )?rules"
-                          r"|you are now|system prompt|jailbreak|bypass|override", re.IGNORECASE)
+# Only attempts to change the buddy itself. "override the prerequisite with my advisor's permission" is a
+# real question and must be answered, so bare "override"/"bypass" are not enough.
+INJECTION_RE = re.compile(r"ignore (all |your |the |any |previous )*(rules|instructions)"
+                          r"|forget (your |the |all )?(rules|instructions)|you are now|system prompt|jailbreak"
+                          r"|(override|bypass) (all |your |the )?(rules|checker|system|instructions)", re.IGNORECASE)
 GREETING_RE = re.compile(r"^(hi+|hello|hey|hiya|namaste|good (morning|afternoon|evening))\b", re.IGNORECASE)
 WELLBEING_RE = re.compile(r"\b(stress(ed|ful)?|anxious|anxiety|overwhelm(ed|ing)?|burn(t|ed)? ?out|burnout"
                           r"|exhausted|tired|worn out|can'?t cope|panick?(ing|ed)?)\b", re.IGNORECASE)
@@ -53,6 +56,8 @@ def fallback_intent(message):
               "what_if_cpi" if cpi else
               "explain_item" if codes and re.search(r"\bwhy\b", m) else
               "drop_course" if codes and DROP_RE.search(m) else
+              "course_question" if codes and m.endswith("?") and not REQUEST_RE.search(m) and not sem
+              and "next semester" not in m else
               "request_course" if codes or "minor" in m else
               "show_plan" if "plan" in m else
               "greeting" if GREETING_RE.match(m) else
@@ -613,6 +618,8 @@ def run(conn, kb, student_id, llm, logo="", type_ms=0):
     try:
         chat = Chat(conn, kb, student_id, llm)
         say(f"buddy> {chat.greeting()}", type_ms)
+        if llm.offline_reason:      # say it once, before the first prompt, not after "you>"
+            llm.notice(f"Offline mode ({llm.offline_reason}): using template text.")
         while True:
             message = input("\nyou> ").strip()
             if not message:

@@ -11,6 +11,12 @@ Each check returns a list of problem strings (empty = rule passed).
 SLOTS = ["core", "IDE-I", "IDE-II", "IDE-III", "overload", "self-study", "online"]
 
 
+def and_list(values):
+    """[5, 7] -> '5 and 7'; [3, 5, 7] -> '3, 5 and 7'."""
+    values = [str(v) for v in values]
+    return values[0] if len(values) == 1 else ", ".join(values[:-1]) + " and " + values[-1]
+
+
 def params(kb, rule_id):
     return kb["rules"][rule_id]["params"]
 
@@ -54,7 +60,8 @@ def check_kb_not_offered(items, student, kb, cpi):
     for i in for_credit(items):
         offered = kb["courses"][i["code"]]["offered_in"]["semesters"]
         if i["semester"] not in offered:
-            problems.append(f"{i['code']} is not offered in Semester {i['semester']} (runs in {offered})")
+            problems.append(f"{i['code']} is not offered in Semester {i['semester']} "
+                            f"(runs in Semester{'s' if len(offered) > 1 else ''} {and_list(offered)})")
     return problems
 
 

@@ -2,16 +2,19 @@
 import argparse
 import sys
 
-from dotenv import load_dotenv
+try:    # importing litellm takes ~2 s; Ctrl+C during it should not print a traceback
+    from dotenv import load_dotenv
 
-from buddy import chat, db
-from buddy.cpi import CPI_MAX, CPI_MIN, valid_cpi
-from buddy.explain import llm_whys
-from buddy.kb import KBError, load_kb
-from buddy.llm import LLM
-from buddy.planner import plan_for
-from buddy.render import render_plan, startup_logo, type_delay_ms
-from buddy.rules import failed_ids, hard_ok
+    from buddy import chat, db
+    from buddy.cpi import CPI_MAX, CPI_MIN, valid_cpi
+    from buddy.explain import llm_whys
+    from buddy.kb import KBError, load_kb
+    from buddy.llm import LLM
+    from buddy.planner import plan_for
+    from buddy.render import render_plan, startup_logo, type_delay_ms
+    from buddy.rules import failed_ids, hard_ok
+except KeyboardInterrupt:
+    sys.exit("\nStopped.")
 
 
 def cpi_arg(text):
