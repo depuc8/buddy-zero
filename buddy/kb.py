@@ -10,10 +10,12 @@ import re
 from contextlib import contextmanager
 from pathlib import Path
 
+from buddy.rules import CHECKS
+
 DATA_DIR = Path(__file__).resolve().parent.parent / "data"
 FILES = ["courses", "rules", "sources", "student_profile", "policy"]
-RULE_IDS = ["R1_PREREQ", "R2_IDE_SLOTS", "R3_IDE_ELIGIBILITY", "R4_OVERLOAD",
-            "R5_FIRST_YEAR_CLEARED", "R6_COURSE_COUNT", "R7_NPTEL_INTERNSHIP"]
+# Rules the checker implements (rules.py CHECKS entries that read their kind from rules.json).
+RULE_IDS = [rule_id for rule_id, kind, _ in CHECKS if kind is None]
 CODE_PATTERN = re.compile(r"^[A-Z]{2}\d{4}$")
 
 
@@ -58,7 +60,7 @@ def load_kb(data_dir=DATA_DIR):
     with field_errors("courses.json"):
         check_courses(kb, errors, warnings)
     with field_errors("rules.json"):
-        check_rules(kb, errors)
+        check_rules(kb, errors, warnings)
     with field_errors("student_profile.json"):
         check_profile(kb, errors)
     with field_errors("policy.json"):
@@ -126,7 +128,10 @@ def check_courses(kb, errors, warnings):
         check_sources(code, c["source"], kb, errors)
 
 
-def check_rules(kb, errors):
+def check_rules(kb, errors, warnings):
+    for rid in sorted(set(kb["rules"]) - set(RULE_IDS)):
+        warnings.append(f"rules.json has rule {rid}, but no check implements it, so it is NOT enforced "
+                        f"(add a function to rules.py and register it in CHECKS)")
     for rid in RULE_IDS:
         rule = kb["rules"].get(rid)
         if rule is None:

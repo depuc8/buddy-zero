@@ -86,6 +86,16 @@ reads them and they never reach the LLM.
 | `buddy/chat.py` | chat loop: intents, handlers, side questions, injection refusal |
 | `buddy/render.py` | terminal output |
 
+## Adding a rule
+
+1. Add an entry to `data/rules.json` (`id`, `kind` hard/soft/info, `statement`, `quote`, `params`, `source` with a
+   `pdf_page`).
+2. Add one small function to `buddy/rules.py`, `check_<id>(items, student, kb, cpi)`, that reads its numbers from
+   `params(kb, "<id>")` and returns a list of problem strings (empty = passed).
+3. Register it in `CHECKS` in `rules.py` with kind `None` (so the kind comes from rules.json).
+
+A rule in `rules.json` without a check is reported at start-up as "NOT enforced", so it can't be silently ignored.
+
 ## Changing a rule
 
 Rule numbers live in `data/rules.json` `params` (and `kind`). For example, set

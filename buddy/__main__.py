@@ -85,6 +85,8 @@ def main(argv=None):
         kb = load_kb()
     except KBError as e:
         sys.exit(f"Cannot start: {e}")
+    for note in kb["warnings"]:          # e.g. a rule in rules.json that no check implements
+        print(f"[buddy] data warning: {note}", file=sys.stderr)
 
     try:
         {"plan": cmd_plan, "chat": cmd_chat, "reset": cmd_reset}[args.command](kb, args)

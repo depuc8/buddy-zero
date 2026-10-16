@@ -103,3 +103,18 @@ def test_corrupt_database_gives_a_one_line_message_and_reset_rebuilds_it(tmp_pat
     assert "python -m buddy reset" in str(e.value) and "\n" not in str(e.value)
     conn = db.rebuild(kb, path)
     assert db.load_student(conn, "S01")["cpi"]["value"] == 7.42
+
+
+def test_rule_without_a_check_is_warned_about(data_copy):
+    new_rule = {"id": "R8_NEW", "kind": "hard", "statement": "x", "quote": "x", "params": {},
+                "source": [{"src": "ORD", "pdf_page": 1, "clause": "x"}]}
+    edit(data_copy, "rules", lambda d: d["rules"].append(new_rule))
+    kb = load_kb(data_copy)
+    assert any("R8_NEW" in w and "NOT enforced" in w for w in kb["warnings"])
+
+
+def test_rule_ids_come_from_the_checker():
+    from buddy.kb import RULE_IDS
+    assert RULE_IDS == ["R1_PREREQ", "R2_IDE_SLOTS", "R3_IDE_ELIGIBILITY", "R4_OVERLOAD",
+                        "R5_FIRST_YEAR_CLEARED", "R6_COURSE_COUNT", "R7_NPTEL_INTERNSHIP"]
+    assert load_kb()["warnings"] == []
