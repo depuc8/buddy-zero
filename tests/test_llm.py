@@ -48,7 +48,7 @@ def rate_limit():
     return litellm.RateLimitError("429 Too Many Requests", llm_provider="openrouter", model="m")
 
 
-def timeout():
+def timeout_error():
     return litellm.Timeout("timed out", model="m", llm_provider="openrouter")
 
 
@@ -64,14 +64,14 @@ def test_429_is_retried_with_growing_backoff(client, monkeypatch, capsys):
 
 
 def test_timeout_is_retried_and_passes_explicit_timeout(client, monkeypatch):
-    calls = script(monkeypatch, timeout(), "hello")
+    calls = script(monkeypatch, timeout_error(), "hello")
     assert client.ask("side_question", MSGS) == "hello"
-    assert calls[0]["timeout"] == llm_module.TIMEOUT_S
+    assert calls[0]["timeout"] == llm_module.DEFAULT_LIMITS[0]
     assert calls[0]["temperature"] == 0
 
 
 def test_all_retries_fail_returns_none_without_crashing(client, monkeypatch, capsys):
-    script(monkeypatch, *[rate_limit()] * llm_module.MAX_ATTEMPTS)
+    script(monkeypatch, *[rate_limit()] * llm_module.LIMITS["explain"][1])
     assert client.ask("explain", MSGS) is None
     assert "using template text" in capsys.readouterr().out
     assert log_lines(client)[-1]["outcome"].startswith("gave up")
@@ -128,8 +128,17 @@ def test_parse_json_and_unknown_codes():
     assert unknown_codes("CS2207 then CS9999 and ME3101", {"CS2207", "ME3101"}) == ["CS9999"]
 
 
-def test_limits_are_short_enough_for_a_live_demo():
-    assert llm_module.TIMEOUT_S == 20 and llm_module.MAX_ATTEMPTS == 3
+def test_limits_per_purpose():
+    assert llm_module.LIMITS == {"explain": (60, 2)} and llm_module.DEFAULT_LIMITS == (20, 3)
+
+
+@pytest.mark.parametrize("purpose, timeout, attempts", [("explain", 60, 2), ("intent", 20, 3),
+                                                        ("side_question", 20, 3)])
+def test_each_purpose_uses_its_own_timeout_and_attempts(client, monkeypatch, purpose, timeout, attempts):
+    calls = script(monkeypatch, *[timeout_error() for _ in range(attempts)])
+    assert client.ask(purpose, MSGS) is None
+    assert len(calls) == attempts and all(c["timeout"] == timeout for c in calls)
+    assert log_lines(client)[-1]["outcome"] == f"gave up after {attempts} attempts: Timeout"
 
 
 def test_truncated_reply_is_not_re_asked(client, monkeypatch):

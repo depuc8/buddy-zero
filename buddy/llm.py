@@ -24,8 +24,13 @@ from litellm import completion
 litellm.suppress_debug_info = True
 
 LOG_PATH = Path(__file__).resolve().parent.parent / "logs" / "llm_calls.jsonl"
-TIMEOUT_S = 20          # per attempt; worst case about 3 x 20 s + backoff, then the template
-MAX_ATTEMPTS = 3
+# (timeout per attempt in seconds, max attempts), per call purpose. All latency limits live here.
+# - explain: one call writes the whole plan's text (~1,700 tokens out incl. reasoning); real calls took
+#   29-49 s, so it needs a long timeout. Only 2 attempts, so the worst case stays near 2 min, not 4.
+# - everything else (intent, side_question, course_question): real calls took 3-12 s, so 20 s is ample
+#   and a failure falls back to the template quickly (worst case about 3 x 20 s + backoff).
+LIMITS = {"explain": (60, 2)}
+DEFAULT_LIMITS = (20, 3)
 BACKOFF_BASE_S = 2.0
 PARAMS = {"temperature": 0, "max_tokens": 3000}   # room for reasoning tokens + the JSON
 RETRYABLE = (litellm.RateLimitError, litellm.Timeout, litellm.APIConnectionError,
@@ -91,10 +96,10 @@ class LLM:
             return cached
 
         started = time.monotonic()
-        text, usage, retries, error = self.call(messages)
+        text, usage, retries, error = self.call(messages, purpose)
         result, outcome = None, error or "ok"
         if text is not None:
-            result, outcome, more = self.interpret(text, messages, want_json, validate)
+            result, outcome, more = self.interpret(text, messages, want_json, validate, purpose)
             usage = {k: usage.get(k, 0) + more.get(k, 0) for k in ("prompt_tokens", "completion_tokens")}
         seconds = time.monotonic() - started
         self.log(purpose, usage, seconds, cache_hit=False, retries=retries, outcome=outcome)
@@ -116,14 +121,15 @@ class LLM:
 
     # --- internals ----------------------------------------------------------
 
-    def call(self, messages):
+    def call(self, messages, purpose):
         """One logical call with retries. Returns (text, usage, retries, error)."""
+        timeout_s, max_attempts = LIMITS.get(purpose, DEFAULT_LIMITS)
         retries = 0
-        for attempt in range(MAX_ATTEMPTS):
+        for attempt in range(max_attempts):
             try:
                 self.stats["calls"] += 1
                 r = completion(model=self.model, messages=messages, api_key=self.api_key,
-                               api_base=self.api_base, timeout=TIMEOUT_S, **PARAMS)
+                               api_base=self.api_base, timeout=timeout_s, **PARAMS)
                 usage = {"prompt_tokens": r.usage.prompt_tokens or 0,
                          "completion_tokens": r.usage.completion_tokens or 0}
                 if getattr(r.choices[0], "finish_reason", None) == "length":
@@ -131,15 +137,15 @@ class LLM:
                     return None, usage, retries, "truncated: finish_reason=length"
                 return r.choices[0].message.content or "", usage, retries, None
             except RETRYABLE as e:
-                if attempt == MAX_ATTEMPTS - 1:
-                    return None, {}, retries, f"gave up after {MAX_ATTEMPTS} attempts: {type(e).__name__}"
+                if attempt == max_attempts - 1:
+                    return None, {}, retries, f"gave up after {max_attempts} attempts: {type(e).__name__}"
                 retries += 1
-                self.progress(f"model is slow, retrying ({attempt + 2}/{MAX_ATTEMPTS})…")
+                self.progress(f"model is slow, retrying ({attempt + 2}/{max_attempts})…")
                 self.sleep(BACKOFF_BASE_S * 2 ** attempt + random.uniform(0, 1))   # jitter
             except Exception as e:   # auth, bad request, ...: retrying will not help
                 return None, {}, retries, f"error: {type(e).__name__}"
 
-    def interpret(self, text, messages, want_json, validate):
+    def interpret(self, text, messages, want_json, validate, purpose):
         """Parse / repair / re-ask / validate. Returns (result or None, outcome, extra usage)."""
         extra = {}
         result = text.strip()
@@ -150,7 +156,7 @@ class LLM:
                     {"role": "assistant", "content": text},
                     {"role": "user", "content": f"That was not valid JSON ({err}). "
                                                 f"Reply with only the JSON object, nothing else."}]
-                text2, extra, _, call_err = self.call(retry_msgs)
+                text2, extra, _, call_err = self.call(retry_msgs, purpose)
                 result, err = parse_json(text2) if text2 is not None else (None, call_err)
                 if result is None:
                     return None, f"bad_json: {err}", extra

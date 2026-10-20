@@ -39,16 +39,18 @@ Tuned and tested on **`openrouter/nvidia/nemotron-3-ultra-550b-a55b:free`** (the
 All calls go through LiteLLM `completion()`; the model, key and endpoint come only from the env vars
 `LLM_MODEL`, `LLM_API_KEY` and `LLM_API_BASE` (optional). No embeddings are used.
 
-Approximate tokens per call, from `logs/llm_calls.jsonl`:
+Approximate tokens and latency per call, from `logs/llm_calls.jsonl`, and the limits used
+(`LIMITS` / `DEFAULT_LIMITS` in `buddy/llm.py`):
 
-| Call | Prompt | Completion |
-|---|---|---|
-| `explain` (whole plan, one call) | ~1,700 | ~1,700 |
-| `intent` (each chat message) | ~600-750 | ~100-250 |
-| `side_question` | ~400-650 | ~200-300 |
-| `course_question` (one course's topics) | ~470 | ~800 |
+| Call | Prompt | Completion | Observed latency | Timeout × attempts |
+|---|---|---|---|---|
+| `explain` (whole plan, one call) | ~1,700 | ~1,700 | 29-49 s | 60 s × 2 |
+| `intent` (each chat message) | ~600-750 | ~100-250 | 3-8 s | 20 s × 3 |
+| `side_question` | ~400-650 | ~200-300 | 6-11 s | 20 s × 3 |
+| `course_question` (one course's topics) | ~470 | ~800 | ~12 s | 20 s × 3 |
 
-Completion counts include the model's reasoning tokens. Cached repeats cost 0 tokens.
+Completion counts include the model's reasoning tokens. Cached repeats cost 0 tokens and no time. Retries back off
+2 s, 4 s (+ jitter) and print a "model is slow, retrying" line; after the last attempt the template text is used.
 
 ## Where each kind of data lives
 
