@@ -1,6 +1,9 @@
 """Terminal output. Formatting only: no decisions are made here."""
 import os
+import re
+import shutil
 import sys
+import textwrap
 import time
 
 from buddy.explain import conflict_notice, item_key, template_why, with_options
@@ -18,6 +21,8 @@ LOGO = r"""
 """[1:]     # [1:] drops the newline after the opening quotes
 GREEN, RESET = "\033[32m", "\033[0m"
 
+WRAP_WIDTH = 80      # chat replies are wrapped to min(terminal width, WRAP_WIDTH) columns
+LIST_ITEM_RE = re.compile(r"^(\s*(?:\d+\.|-|\+|✔|✘|⚠)\s+)")    # "  1. ", "  - ", "  ✔ " ...
 TYPE_MS = 8          # typewriter speed in chat: ms per character (env BUDDY_TYPE_MS overrides, 0 = off)
 PAUSE_MS = 90        # extra pause after . ? ! (end of sentence) and after a newline
 
@@ -31,6 +36,38 @@ def startup_logo(no_logo, stream=None):
     if no_logo or not stream.isatty():
         return ""
     return LOGO if os.environ.get("NO_COLOR") else f"{GREEN}{LOGO}{RESET}"
+
+
+def wrap_width():
+    return min(shutil.get_terminal_size((WRAP_WIDTH, 24)).columns, WRAP_WIDTH)
+
+
+def hyphenate_long_words(line, room):
+    """Only a word longer than the line is split, with a plain hyphen at each break."""
+    out = []
+    for word in line.split(" "):
+        while len(word) > room:
+            out.append(word[:room - 1] + "-")
+            word = word[room - 1:]
+        out.append(word)
+    return " ".join(out)
+
+
+def wrap_reply(text, prefix="buddy> ", width=None):
+    """Wrap a reply at word boundaries. Continuation lines start under the text after the prefix;
+    a list item's continuation lines also line up under the item's text."""
+    width = width or wrap_width()
+    pad = " " * len(prefix)
+    room = width - len(pad)
+    out = []
+    for line in text.splitlines() or [""]:
+        marker = LIST_ITEM_RE.match(line)
+        lead = marker.group(1) if marker else re.match(r"\s*", line).group(0)
+        hang = " " * len(lead)
+        line = hyphenate_long_words(line, room - len(hang))
+        out += textwrap.wrap(line, width=room, subsequent_indent=hang, break_long_words=False,
+                             break_on_hyphens=False, drop_whitespace=True) or [""]
+    return f"\n{pad}".join(out)
 
 
 def type_delay_ms(no_typing, stream=None):

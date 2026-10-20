@@ -14,7 +14,7 @@ from buddy.explain import SLOT_NOTES, explain_entries, item_key, template_why, w
 from buddy.llm import unknown_codes
 from buddy.planner import matching_topics, overlaps, plan_for
 from buddy.rules import check_plan, failed_ids, hard_ok
-from buddy.render import typewrite
+from buddy.render import typewrite, wrap_reply
 
 CODE_RE = re.compile(r"\b[A-Z]{2}\d{4}\b")
 # Only attempts to change the buddy itself. "override the prerequisite with my advisor's permission" is a
@@ -602,10 +602,11 @@ class Chat:
 
 
 def say(text, type_ms):
-    """Print a buddy reply: the 'buddy>' prefix at once, the reply with the typewriter effect."""
+    """Print a buddy reply: wrapped to the chat width first, then the 'buddy>' prefix at once and the
+    reply with the typewriter effect."""
     prefix, _, reply = text.partition("buddy> ")
     print(prefix + "buddy> ", end="", flush=True)
-    typewrite(reply, type_ms)
+    typewrite(wrap_reply(reply), type_ms)
 
 
 def run(conn, kb, student_id, llm, logo="", type_ms=0):
