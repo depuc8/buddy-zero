@@ -512,7 +512,8 @@ def test_wrap_reply_hangs_list_items_and_hyphenates_only_long_words():
     text = "Intro line.\n  1. " + "word " * 30 + "\n" + "x" * 120
     out = wrap_reply(text, width=40).splitlines()
     assert all(len("buddy> " + ln) <= 40 if i == 0 else len(ln) <= 40 for i, ln in enumerate(out))
-    assert out[1].startswith("  1. word") and out[2].startswith("            word")   # 7 + 5 spaces
+    assert out[1].startswith("       " + "  1. word")            # 7-space pad, then the list item
+    assert out[2].startswith("       " + "     word")            # continuation under the item's text
     long_parts = [ln.strip() for ln in out if "x" in ln]
     assert all(p.endswith("-") for p in long_parts[:-1]) and "".join(long_parts).replace("-", "") == "x" * 120
     assert "word-" not in "\n".join(out)                                # normal words are never split
