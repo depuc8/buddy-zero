@@ -33,6 +33,18 @@ TOPIC_RE = re.compile(r"\b(focus|portion|topics?|syllabus|covers?|covered|revise
 DROP_RE = re.compile(r"\b(drop|reject|remove|skip|swap|replace|instead|get rid of|don'?t want|not take)\b",
                      re.IGNORECASE)
 CPI_NUMBER_RE = re.compile(r"cpi\D{0,12}?(-?\d+(?:\.\d+)?|nan|inf)", re.IGNORECASE)
+GAP_RE = re.compile(r"\bwhat am i (lacking|missing|weak (at|in))|\bwhat (are|is) my (gaps?|weak\w*)"
+                    r"|\bmy (gaps|weaknesses|weak (areas|points|spots))\b|\bwhat should i improve|\bwhere am i weak",
+                    re.IGNORECASE)
+TOPIC_SEARCH_RE = re.compile(r"\b(do|does|will|would)\b.*\b(teach|teaches|cover|covers|include|includes)\b",
+                             re.IGNORECASE)
+QUESTION_LEAD_RE = re.compile(
+    r"^(?:(?:so|ok|okay|and|but)\s+)?(?:what(?:'s| is| are)|explain|define|tell me about"
+    r"|how (?:do|does|can) (?:i |you |we )?(?:compute|calculate|find|solve|use|do)?"
+    r"|(?:do|does|will|would) (?:these|my|any|the) (?:planned )?(?:courses?|plan|self-study) "
+    r"(?:teach|cover|include)(?:es|s)?)\s+(?:a |an |the )?", re.IGNORECASE)
+TOPIC_STOP = {"the", "and", "for", "are", "how", "what", "with", "about", "does", "this", "that", "these", "your",
+              "course", "courses", "plan", "teach", "cover", "include", "any", "you", "use", "can"}
 REQUEST_RE = re.compile(r"\b(take|add|register|enrol+|drop|swap|instead|fits?)\b|\bwhy\b", re.IGNORECASE)
 OFF_TOPIC_REPLIES = [   # a different wording if the previous reply was also an off-topic refusal
     "I'm your study buddy, so I'll stick to your courses, your plan and learning questions.",
@@ -52,6 +64,8 @@ def fallback_intent(message):
     sem = re.search(r"sem(?:ester)?\s*(\d)", m)
     intent = ("quit" if m in QUIT_WORDS else
               "wellbeing" if WELLBEING_RE.search(m) else
+              "gap_summary" if GAP_RE.search(m) else
+              "topic_search" if TOPIC_SEARCH_RE.search(m) and not codes else
               "resume" if RESUME_RE.search(m) else
               "what_if_cpi" if cpi else
               "explain_item" if codes and re.search(r"\bwhy\b", m) else
@@ -77,6 +91,26 @@ def clean_intent(raw, message, kb):
     return {"intent": raw["intent"], "course_codes": list(dict.fromkeys(codes)),
             "semester": sem if isinstance(sem, int) and 1 <= sem <= 8 else None,
             "cpi": float(cpi) if isinstance(cpi, (int, float)) and not isinstance(cpi, bool) else None}
+
+
+def topic_of(message):
+    """'what is a volume integral?' -> 'volume integral'; 'do these courses teach PCA?' -> 'PCA'."""
+    text = QUESTION_LEAD_RE.sub("", message.strip()).strip(" ?.!")
+    return text or message.strip(" ?.!")
+
+
+def topic_words(subject):
+    """Significant words of a topic, singular: 'volume integrals' -> ['volume', 'integral']."""
+    words = [w for w in re.findall(r"[a-z0-9]+", subject.lower()) if len(w) >= 3 and w not in TOPIC_STOP]
+    return [w[:-1] if w.endswith("s") and len(w) > 4 else w for w in words]
+
+
+def check_advice(text):
+    """General advice: at most 2 short lines, no course codes."""
+    lines = [ln for ln in text.strip().splitlines() if ln.strip()]
+    if len(lines) > 2 or len(text) > 300:
+        return "more than 2 short lines"
+    return "mentions course codes" if CODE_RE.search(text) else None
 
 
 def short_option(alt):
@@ -157,10 +191,10 @@ class Chat:
                 opts.append(({"action": "order", "code": code}, "Want the topics in the order I'd revise them?"))
             opts.append(({"action": "fit", "code": code}, f"Want me to check how {code} fits your plan?"))
             return opts
-        if intent == "side_question":
-            skill = topic.get("skill")
-            return [({"action": "connect", "skill": skill}, "Want to see how this connects to your plan?")] \
-                if skill else []
+        if intent == "side_question":       # offered only when code found the topic in the KB
+            subject = topic.get("subject")
+            return [({"action": "connect", "topic": subject}, "Want to see how this connects to your plan?")] \
+                if subject else []
         if intent == "off_topic":
             return [({"action": "semester"}, f"Want to get back to your Sem {sem} plan?"),
                     ({"action": "none"}, "Or ask me a study question, like 'what is backprop?'")]
@@ -207,6 +241,12 @@ class Chat:
         intent = clean_intent(raw, message, self.kb) or fallback_intent(message)
         if WELLBEING_RE.search(message):     # code wins: never answer distress with a refusal
             intent["intent"] = "wellbeing"
+            return intent
+        if GAP_RE.search(message):           # code wins: gaps come from profile.py, not from the LLM
+            intent["intent"] = "gap_summary"
+            return intent
+        if TOPIC_SEARCH_RE.search(message) and not CODE_RE.search(message.upper()):
+            intent["intent"] = "topic_search"
             return intent
         if intent["course_codes"] and DROP_RE.search(message):     # "drop ME3101", "swap CS2207 for MA2206"
             intent["intent"] = "drop_course"
@@ -414,22 +454,126 @@ class Chat:
         turns = db.recent_turns(self.conn, self.sid, 5)[:-1]
         msgs = build_context("side_question", plan=self.plan, diag=self.plan["diagnosis"], question=message,
                              summary="; ".join(e["detail"] for e in events), turns=turns)
-        answer = self.llm.ask("side_question", msgs, validate=self.only_plan_codes)
+        answer = self.llm.ask("side_question", msgs, validate=self.no_plan_claims)
         if answer is None:
             answer = ("I don't have a reliable answer for that right now (the language model is offline, "
                       "or its answer failed my checks).")
             return answer, self.event("other", f"side question: {message[:60]}")
-        skill = self.related_goal_skill(f"{message} {answer}")
-        return self.with_follow_up(answer, "side_question", skill=skill), \
+        subject = topic_of(message)
+        found = self.grounded_matches(subject)
+        return self.with_follow_up(answer, "side_question", subject=subject if found else None), \
             self.event("other", f"side question: {message[:60]}")
 
-    def related_goal_skill(self, text):
-        """The first goal skill whose policy keywords appear in the text, else None (= unrelated)."""
-        low = text.lower()
-        for skill in self.plan["diagnosis"]["goal_needs"]:
-            if any(w in low for w in self.kb["policy"]["skill_keywords"][skill]):
-                return skill
+    def no_plan_claims(self, text):
+        """A side answer is general knowledge only: what the plan covers is answered by code (topic_search),
+        so any course code or self-study/plan claim in it is rejected."""
+        if CODE_RE.search(text):
+            return f"mentions course codes {sorted(set(CODE_RE.findall(text)))}"
+        if re.search(r"self-study|self study|your (plan|courses?)", text, re.IGNORECASE):
+            return "talks about the student's plan or self-study"
         return None
+
+    # --- grounded "is this in my plan?" ------------------------------------
+
+    def grounded_matches(self, subject):
+        """Search the KB skills of planned courses, the self-study topics and passed courses for the subject."""
+        words = topic_words(subject)
+        if not words:
+            return []
+        key = max(words, key=len)        # the most specific word: 'integral' in 'volume integral'
+
+        def hits(skills):     # a skill matches if it has every word, or the most specific one
+            return [s for s in skills if all(w in s.lower() for w in words) or key in s.lower()]
+        found = []
+        for i in self.plan["items"]:
+            course = self.kb["courses"][i["code"]]
+            if i["slot"] == "self-study":
+                skills, kind, where = i["topics"], "self-study", f"self-study in Semester {i['semester']}"
+            else:
+                skills, kind, where = course["skills"], "planned", f"planned, Semester {i['semester']} ({i['slot']})"
+            if hits(skills):
+                found.append({"code": i["code"], "title": course["title"], "kind": kind, "where": where,
+                              "skills": hits(skills)})
+        for c in self.student["completed_courses"]:
+            course = self.kb["courses"][c["code"]]
+            if hits(course["skills"]):
+                found.append({"code": c["code"], "title": course["title"], "kind": "passed",
+                              "where": f"passed with {c['grade']}", "skills": hits(course["skills"])})
+        return found
+
+    def topic_template(self, subject, found):
+        planned = [m for m in found if m["kind"] != "passed"]
+        passed = [m for m in found if m["kind"] == "passed"]
+        if not found:
+            return f"None of your planned courses, your self-study or the courses you passed list {subject}."
+        lines = [f"{m['code']} {m['title']} ({m['where']}) lists: {'; '.join(m['skills'])}." for m in planned] \
+            or [f"None of your planned courses or your self-study list {subject}."]
+        lines += [f"{m['code']}, which you passed, covered {'; '.join(m['skills'])}." for m in passed]
+        return "\n".join(lines)
+
+    def answer_topic(self, subject, question):
+        """Code finds the matches; the LLM may only phrase them, and every claim is checked against the KB."""
+        found = self.grounded_matches(subject)
+        if not found:
+            return self.topic_template(subject, found)
+        msgs = build_context("topic_search", topic=subject, question=question,
+                             matches=[{k: m[k] for k in ("code", "title", "where", "skills")} for m in found])
+        reply = self.llm.ask("topic_search", msgs, want_json=True, validate=lambda r: self.check_topic_reply(r, found))
+        if not reply:
+            return self.topic_template(subject, found)
+        by_code = {m["code"]: m for m in found}
+        lines = [f"{it['code']} ({by_code[it['code']]['where']}): {it['skill']}"
+                 + (f": {it['note'].strip()}" if str(it.get("note", "")).strip() else "") for it in reply["items"]]
+        if str(reply.get("summary", "")).strip():
+            lines.append(reply["summary"].strip())
+        return "\n".join(lines)
+
+    def check_topic_reply(self, reply, found):
+        """Reject any claim that a course or self-study covers something outside its matched KB skills."""
+        skills = {}
+        for m in found:
+            skills.setdefault(m["code"], set()).update(s.lower() for s in m["skills"])
+        items = reply.get("items")
+        if not isinstance(items, list) or not items:
+            return "no items"
+        for it in items:
+            if not isinstance(it, dict) or it.get("code") not in skills:
+                return f"claims a course that did not match: {it}"
+            if str(it.get("skill", "")).strip().lower() not in skills[it["code"]]:
+                return f"claims {it['code']} covers {it.get('skill')!r}, which is not in its KB skills"
+            if CODE_RE.search(str(it.get("note", ""))) or re.search(r"self-study", str(it.get("note", "")), re.I):
+                return "a note names other courses or self-study"
+        if CODE_RE.search(str(reply.get("summary", ""))) or re.search(r"self-study", str(reply.get("summary", "")), re.I):
+            return "the summary names courses or self-study"
+        return None
+
+    def on_topic_search(self, intent, message):
+        subject = topic_of(message)
+        return self.answer_topic(subject, message), self.event("other", f"asked if the plan covers {subject[:40]}")
+
+    # --- gaps ---------------------------------------------------------------
+
+    def on_gap_summary(self, intent, message):
+        """Code lists gaps, strengths and unverified skills from profile.py; the LLM may add 2 lines of advice."""
+        d = self.plan["diagnosis"]
+
+        def proof(s):
+            e = next((e for e in s["evidence"] if e["source"] == s["decided_by"]), None)
+            return f"{e['value']}, {s['decided_by']}" if e else s["decided_by"]
+        lines = ["From your records:"]
+        lines += [f"  - Gap: {s['skill']} ({proof(s)})" for s in d["skills"] if s["level"] == "gap"]
+        lines += [f"  + Strength: {s['skill']} ({proof(s)})" for s in d["skills"] if s["level"] == "strength"]
+        lines += [f"  ? Unverified: {s['skill']} (only your own word so far)" for s in d["skills"]
+                  if s["level"] == "unverified"]
+        study = [i for i in self.plan["items"] if i["slot"] == "self-study"]
+        if study:
+            lines.append("Your plan already has self-study for: "
+                         + ", ".join(i["reasons"][0].split(":", 1)[1] for i in study) + ".")
+        summary = {"gaps": d["gaps"], "strengths": d["strengths"], "unverified": d["unverified"], "goal": d["goal"]}
+        advice = self.llm.ask("gap_advice", build_context("gap_advice", summary=summary), validate=check_advice)
+        if advice:
+            lines += ["General advice: " + " ".join(advice.strip().splitlines())]
+        return "\n".join(lines), self.event("plan", "asked about their gaps", "we went through your gaps")
 
     # --- course questions ---------------------------------------------------
 
@@ -536,22 +680,11 @@ class Chat:
         if action == "fit":
             text, _ = self.check_one(code, None)
             return text, None
-        if action == "connect":
-            skill = offer["skill"]
-            items = [i for i in self.plan["items"] if i["slot"] != "self-study"
-                     and matching_topics(self.kb["courses"][i["code"]], skill, self.kb)]
-            if not items:
-                return f"Nothing in your current plan covers {skill} directly yet.", None
-            return (f"In your plan, {skill} comes up in: "
-                    + ", ".join(f"{i['code']} {i['title']} (Sem {i['semester']})" for i in items) + "."), None
+        if action == "connect":            # the side question's own topic, searched in the KB by code
+            return self.answer_topic(offer["topic"], f"how does {offer['topic']} connect to my plan?"), None
         if action == "reasons":
             return "Which one? Ask me, for example, 'why CS2207?'", None
         return "Go ahead, ask me anything about your studies.", None
-
-    def only_plan_codes(self, text):
-        """A side answer may only name courses that are in the student's plan."""
-        bad = unknown_codes(text, {i["code"] for i in self.plan["items"]})
-        return f"names courses not in the plan {bad}" if bad else None
 
     def on_greeting(self, intent, message):
         name = self.student["name"].split(" (")[0]

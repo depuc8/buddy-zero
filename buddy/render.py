@@ -22,7 +22,7 @@ LOGO = r"""
 GREEN, RESET = "\033[32m", "\033[0m"
 
 WRAP_WIDTH = 80      # chat replies are wrapped to min(terminal width, WRAP_WIDTH) columns
-LIST_ITEM_RE = re.compile(r"^(\s*(?:\d+\.|-|\+|✔|✘|⚠)\s+)")    # "  1. ", "  - ", "  ✔ " ...
+LIST_ITEM_RE = re.compile(r"^(\s*(?:\d+\.|-|\+|\?|✔|✘|⚠)\s+)")    # "  1. ", "  - ", "  ✔ " ...
 TYPE_MS = 8          # typewriter speed in chat: ms per character (env BUDDY_TYPE_MS overrides, 0 = off)
 PAUSE_MS = 90        # extra pause after . ? ! (end of sentence) and after a newline
 

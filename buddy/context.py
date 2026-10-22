@@ -24,6 +24,8 @@ INTENTS = {
     "what_if_cpi": "asks what happens with a different CPI (fill cpi)",
     "explain_item": "asks why a course is (or is not) in the plan (fill course_codes)",
     "side_question": "asks a study/learning question, e.g. 'what is backprop?'",
+    "topic_search": "asks whether their courses/plan teach a topic, e.g. 'do these courses teach volume integrals?'",
+    "gap_summary": "asks what they are lacking, weak at, or what their gaps are",
     "course_question": "asks about the content of one specific course, e.g. 'what part of MA1101 should I focus on?'",
     "greeting": "just says hi/hello, nothing else asked",
     "resume": "wants to pick up where you left off last time",
@@ -104,5 +106,24 @@ def build_context(purpose, **data):
                   f"Reply with ONLY this JSON: {compact(schema)}")
         user = compact(facts) + f"\n<student_message>{data['question']}</student_message>"
         return [{"role": "system", "content": system}, {"role": "user", "content": user}]
+
+    if purpose == "topic_search":
+        # only the KB matches found by code (chat.grounded_matches); never the whole KB
+        schema = {"items": [{"code": "<a code from matches>", "skill": "<copied exactly from that match's skills>",
+                             "note": "<one short sentence>"}],
+                  "summary": "<one sentence, no course codes>"}
+        system = (PERSONA + f" The student asks whether their courses teach '{data['topic']}'. Use ONLY the "
+                  "matches given: each match is a course with the syllabus topics that matched. Never say a course "
+                  "or self-study covers anything that is not in its listed skills. "
+                  f"Reply with ONLY this JSON: {compact(schema)}")
+        user = compact({"topic": data["topic"], "matches": data["matches"]}) + \
+            f"\n<student_message>{data['question']}</student_message>"
+        return [{"role": "system", "content": system}, {"role": "user", "content": user}]
+
+    if purpose == "gap_advice":
+        system = (PERSONA + " The student's gaps and strengths were decided by code from their records (given). "
+                  "Add at most 2 short lines of general study advice for these gaps, in plain text. "
+                  "No course codes, no plan changes, no lists.")
+        return [{"role": "system", "content": system}, {"role": "user", "content": compact(data["summary"])}]
 
     raise ValueError(f"unknown purpose {purpose!r}")

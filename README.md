@@ -48,6 +48,8 @@ Approximate tokens and latency per call, from `logs/llm_calls.jsonl`, and the li
 | `intent` (each chat message) | ~600-750 | ~100-250 | 3-8 s | 20 s × 3 |
 | `side_question` | ~400-650 | ~200-300 | 6-11 s | 20 s × 3 |
 | `course_question` (one course's topics) | ~470 | ~800 | ~12 s | 20 s × 3 |
+| `topic_search` (only the KB matches code found) | not yet measured | | | 20 s × 3 |
+| `gap_advice` (≤ 2 lines, after code lists the gaps) | not yet measured | | | 20 s × 3 |
 
 Completion counts include the model's reasoning tokens. Cached repeats cost 0 tokens and no time. Retries back off
 2 s, 4 s (+ jitter) and print a "model is slow, retrying" line; after the last attempt the template text is used.

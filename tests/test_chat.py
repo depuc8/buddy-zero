@@ -369,11 +369,23 @@ def test_two_off_topic_messages_get_different_replies(chat):
 def test_related_side_question_offers_the_connection(conn, kb, tmp_path, monkeypatch):
     chat, _ = online_chat(conn, kb, tmp_path, monkeypatch,
                           {"intent": json.dumps({"intent": "side_question"}),
-                           "side_question": "Backprop computes gradients so a neural network can learn."})
-    reply, _ = chat.handle("what's backprop?")
+                           "side_question": "PCA finds the directions of largest variance in data."})
+    reply, _ = chat.handle("what is PCA?")
+    assert reply.endswith("Want to see how this connects to your plan?")
+    reply, _ = chat.handle("yes")           # the topic of the question (PCA), found in the KB by code
+    assert reply.startswith("CS2207 Introduction to Data Science (planned, Semester 4 (IDE-I)) lists: "
+                            "unsupervised learning: k-means, DBSCAN, GMM, PCA.")
+
+
+def test_side_question_on_something_only_a_passed_course_covered(conn, kb, tmp_path, monkeypatch):
+    chat, _ = online_chat(conn, kb, tmp_path, monkeypatch,
+                          {"intent": json.dumps({"intent": "side_question"}),
+                           "side_question": "A volume integral adds up a quantity over a 3D region."})
+    reply, _ = chat.handle("what is a volume integral?")
     assert reply.endswith("Want to see how this connects to your plan?")
     reply, _ = chat.handle("yes")
-    assert reply.startswith("In your plan, machine learning comes up in:") and "CS2207" in reply
+    assert reply == ("None of your planned courses or your self-study list volume integral.\n"
+                     "MA1101, which you passed, covered multiple integrals.")
 
 
 def test_unrelated_side_question_has_no_follow_up(conn, kb, tmp_path, monkeypatch):
@@ -517,3 +529,71 @@ def test_wrap_reply_hangs_list_items_and_hyphenates_only_long_words():
     long_parts = [ln.strip() for ln in out if "x" in ln]
     assert all(p.endswith("-") for p in long_parts[:-1]) and "".join(long_parts).replace("-", "") == "x" * 120
     assert "word-" not in "\n".join(out)                                # normal words are never split
+
+
+# --- grounding ---------------------------------------------------------------------
+
+def test_side_answer_claiming_self_study_covers_it_is_rejected(conn, kb, tmp_path, monkeypatch):
+    chat, _ = online_chat(conn, kb, tmp_path, monkeypatch,
+                          {"intent": json.dumps({"intent": "side_question"}),
+                           "side_question": "Volume integrals sum over 3D regions; your self-study covers them."})
+    reply, _ = chat.handle("what is a volume integral?")
+    assert "self-study covers" not in reply and "reliable answer" in reply
+
+
+def test_topic_reply_claiming_a_skill_outside_the_kb_falls_back(conn, kb, tmp_path, monkeypatch):
+    bad = json.dumps({"items": [{"code": "MA1101", "skill": "volume integrals", "note": "covered in week 5"}],
+                      "summary": "You have this."})
+    chat, _ = online_chat(conn, kb, tmp_path, monkeypatch, {"intent": json.dumps({"intent": "topic_search"}),
+                                                            "side_question": bad})
+    reply, intent = chat.handle("do these courses teach volume integrals?")
+    assert intent == "topic_search"
+    assert reply == ("None of your planned courses or your self-study list volume integrals.\n"
+                     "MA1101, which you passed, covered multiple integrals.")
+
+
+def test_topic_reply_with_valid_claims_is_used(conn, kb, tmp_path, monkeypatch):
+    good = json.dumps({"items": [{"code": "CS2207", "skill": "unsupervised learning: k-means, DBSCAN, GMM, PCA",
+                                  "note": "PCA is part of the unsupervised learning unit."}],
+                       "summary": "So yes, you will meet PCA next semester."})
+    chat, _ = online_chat(conn, kb, tmp_path, monkeypatch, {"intent": json.dumps({"intent": "topic_search"}),
+                                                            "side_question": good})
+    reply, _ = chat.handle("do my courses cover PCA?")
+    assert reply.startswith("CS2207 (planned, Semester 4 (IDE-I)): unsupervised learning: k-means, DBSCAN, GMM, PCA")
+
+
+def test_topic_with_no_match_anywhere(chat):
+    reply, intent = chat.handle("do these courses teach quantum field theory?")
+    assert intent == "topic_search"
+    assert reply == ("None of your planned courses, your self-study or the courses you passed list "
+                     "quantum field theory.")
+
+
+def test_unrelated_topic_gets_no_connect_offer(chat):
+    from buddy.chat import topic_of
+    assert topic_of("what is the pythagorean theorem?") == "pythagorean theorem"
+    assert chat.grounded_matches("pythagorean theorem") == []          # 'theorem' alone is too generic
+
+
+@pytest.mark.parametrize("message", ["what am I lacking?", "what are my gaps", "where am I weak?"])
+def test_gap_summary_route_offline(chat, message):
+    reply, intent = chat.handle(message)
+    assert intent == "gap_summary"
+    lines = reply.splitlines()
+    assert lines[0] == "From your records:"
+    assert "  - Gap: linear algebra (MA1101 grade CD (5/10), graded)" in lines
+    assert "  - Gap: probability and statistics (MA1201 grade CC (6/10), graded)" in lines
+    assert "  ? Unverified: machine learning (only your own word so far)" in lines
+    assert not any(ln.startswith("General advice") for ln in lines)      # offline: no LLM advice
+
+
+def test_gap_summary_adds_at_most_two_lines_of_labelled_advice(conn, kb, tmp_path, monkeypatch):
+    chat, _ = online_chat(conn, kb, tmp_path, monkeypatch,
+                          {"intent": json.dumps({"intent": "gap_summary"}),
+                           "side_question": "Do a few problems every day.\nRevisit worked examples."})
+    reply, _ = chat.handle("what am I lacking?")
+    assert reply.splitlines()[-1] == "General advice: Do a few problems every day. Revisit worked examples."
+    fresh = db.open_db(kb, tmp_path / "fresh.db")                     # own LLM cache
+    chat2, _ = online_chat(fresh, kb, tmp_path, monkeypatch,
+                           {"intent": json.dumps({"intent": "gap_summary"}), "side_question": "a\nb\nc\nTake CS3103"})
+    assert "General advice" not in chat2.handle("what are my gaps")[0]
