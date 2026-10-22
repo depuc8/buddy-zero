@@ -1,5 +1,15 @@
 # Buddy Zero
 
+```text
+      _______
+     /\  ◆  /\        ___         _    _           ____
+    /__\___/__\      | _ )_  _ __| |__| |_  _     |_  /___ _ _ ___
+       (o o)         | _ \ || / _` / _` | || |     / // -_) '_/ _ \
+       ( ▿ )         |___/\_,_\__,_\__,_|\_, |    /___\___|_| \___/
+       /|_|\                             |__/
+    learning buddy · IIT Patna
+```
+
 A small learning buddy (terminal CLI) for one student at IIT Patna: **S01**, a fictional
 Mechanical B.Tech student who wants ML but has weak maths grades. Track: **Personalisation**.
 
