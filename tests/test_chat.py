@@ -7,7 +7,7 @@ import pytest
 
 from buddy import db
 from buddy import llm as llm_module
-from buddy.chat import RULES_ARE_CODE, Chat, clean_intent, fallback_intent
+from buddy.chat import OFF_TOPIC_REPLIES, RULES_ARE_CODE, Chat, clean_intent, fallback_intent
 from buddy.llm import LLM
 
 
@@ -597,3 +597,34 @@ def test_gap_summary_adds_at_most_two_lines_of_labelled_advice(conn, kb, tmp_pat
     chat2, _ = online_chat(fresh, kb, tmp_path, monkeypatch,
                            {"intent": json.dumps({"intent": "gap_summary"}), "side_question": "a\nb\nc\nTake CS3103"})
     assert "General advice" not in chat2.handle("what are my gaps")[0]
+
+
+# --- eligibility -----------------------------------------------------------------
+
+@pytest.mark.parametrize("message", ["what minors am I eligible for?", "can I do the AI&DS minor?",
+                                     "am I eligible for an overload", "can I take an extra course?"])
+def test_eligibility_route_offline(chat, message):
+    reply, intent = chat.handle(message)
+    assert intent == "eligibility"
+    for needed in ("7.42", "8.0", "8.62", "9.82", "CS2103", "CS3103", "CS3202",
+                   "CS2202, which isn't modelled", "Ordinance 8.4(c)", "Other IIT Patna minors are not"):
+        assert needed in reply, needed
+    assert not any(reply.startswith(r) for r in OFF_TOPIC_REPLIES)
+
+
+def test_eligibility_with_a_course_code_stays_a_course_request(chat):
+    assert chat.handle("can I take CS3103 as an overload in sem 5")[1] == "request_course"
+
+
+@pytest.mark.parametrize("message", ["tell me about credits", "how many semesters are left", "what is SPI",
+                                     "explain the IDE rule", "is an elective allowed", "what is core"])
+def test_kb_vocabulary_is_never_off_topic(message):
+    assert fallback_intent(message)["intent"] != "off_topic"
+
+
+def test_llm_rephrase_that_drops_a_number_falls_back_to_the_code_answer(conn, kb, tmp_path, monkeypatch):
+    chat, _ = online_chat(conn, kb, tmp_path, monkeypatch,
+                          {"intent": json.dumps({"intent": "eligibility"}),
+                           "side_question": "You need a CPI of 8.0 but you have 7.42. Keep going!"})
+    reply, _ = chat.handle("what minors am I eligible for?")
+    assert "8.62" in reply and reply.startswith("AI&DS minor courses in my knowledge base:")

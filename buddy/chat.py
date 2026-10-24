@@ -8,12 +8,12 @@ Nothing typed in the chat can change the rules or the plan: rules are code.
 import re
 
 from buddy import db
-from buddy.cpi import CPI_MAX, CPI_MIN, valid_cpi
+from buddy.cpi import CPI_MAX, CPI_MIN, unlock_table, valid_cpi
 from buddy.context import INTENTS, build_context
 from buddy.explain import SLOT_NOTES, explain_entries, item_key, template_why, with_options
 from buddy.llm import unknown_codes
 from buddy.planner import matching_topics, overlaps, plan_for
-from buddy.rules import check_plan, failed_ids, hard_ok
+from buddy.rules import and_list, check_plan, failed_ids, hard_ok
 from buddy.render import typewrite, wrap_reply
 
 CODE_RE = re.compile(r"\b[A-Z]{2}\d{4}\b")
@@ -45,6 +45,14 @@ QUESTION_LEAD_RE = re.compile(
     r"(?:teach|cover|include)(?:es|s)?)\s+(?:a |an |the )?", re.IGNORECASE)
 TOPIC_STOP = {"the", "and", "for", "are", "how", "what", "with", "about", "does", "this", "that", "these", "your",
               "course", "courses", "plan", "teach", "cover", "include", "any", "you", "use", "can"}
+ELIGIBILITY_RE = re.compile(r"\b(minors?|eligib\w*|overload\w*|extra courses?|can i take (an? |any |more |extra )?"
+                            r"(course|minor|subject)s?)\b", re.IGNORECASE)
+# KB vocabulary: a message using these words is about studies, so the fallback never calls it off-topic.
+ON_TOPIC_RE = re.compile(r"\b(minors?|ides?|electives?|cpi|spi|credits?|prerequisites?|pre-?reqs?|semesters?|sem|"
+                         r"core|courses?|syllabus|grades?)\b", re.IGNORECASE)
+# The AI&DS minor's full list, per the user (AIDS p.5): CS2202 is part of it but is NOT in courses.json,
+# so it is only mentioned, never planned.
+MINOR_NOT_MODELLED = "The full AI&DS minor also includes CS2202, which isn't modelled in my knowledge base."
 REQUEST_RE = re.compile(r"\b(take|add|register|enrol+|drop|swap|instead|fits?)\b|\bwhy\b", re.IGNORECASE)
 OFF_TOPIC_REPLIES = [   # a different wording if the previous reply was also an off-topic refusal
     "I'm your study buddy, so I'll stick to your courses, your plan and learning questions.",
@@ -72,10 +80,11 @@ def fallback_intent(message):
               "drop_course" if codes and DROP_RE.search(m) else
               "course_question" if codes and m.endswith("?") and not REQUEST_RE.search(m) and not sem
               and "next semester" not in m else
-              "request_course" if codes or "minor" in m else
+              "eligibility" if ELIGIBILITY_RE.search(m) and not codes else
+              "request_course" if codes else
               "show_plan" if "plan" in m else
               "greeting" if GREETING_RE.match(m) else
-              "side_question" if m.endswith("?") else
+              "side_question" if m.endswith("?") or ON_TOPIC_RE.search(m) else
               "off_topic")
     return {"intent": intent, "course_codes": codes, "semester": int(sem.group(1)) if sem else None,
             "cpi": float(cpi.group(1)) if cpi else None}     # range is checked in on_what_if_cpi
@@ -245,6 +254,9 @@ class Chat:
         if GAP_RE.search(message):           # code wins: gaps come from profile.py, not from the LLM
             intent["intent"] = "gap_summary"
             return intent
+        if ELIGIBILITY_RE.search(message) and not CODE_RE.search(message.upper()):
+            intent["intent"] = "eligibility"    # code wins: eligibility is a rule check, never off-topic
+            return intent
         if TOPIC_SEARCH_RE.search(message) and not CODE_RE.search(message.upper()):
             intent["intent"] = "topic_search"
             return intent
@@ -257,6 +269,8 @@ class Chat:
                                          and CODE_RE.search(message.upper()))):
             intent.update(intent="course_question", course_codes=[course])
         elif intent["intent"] == "course_question" and not course:
+            intent["intent"] = "side_question"
+        if intent["intent"] == "off_topic" and (course or ON_TOPIC_RE.search(message)):
             intent["intent"] = "side_question"
         return intent
 
@@ -550,6 +564,50 @@ class Chat:
     def on_topic_search(self, intent, message):
         subject = topic_of(message)
         return self.answer_topic(subject, message), self.event("other", f"asked if the plan covers {subject[:40]}")
+
+    # --- minor / overload eligibility --------------------------------------
+
+    def eligibility_facts(self):
+        """Built by code: minor courses in the KB, the R4 check on the current CPI, the SPI routes."""
+        r4 = self.kb["rules"]["R4_OVERLOAD"]
+        p, cpi = r4["params"], self.plan["cpi"]
+        src = ", ".join(f"{s['src']} p.{s['pdf_page']} {s.get('clause', '')}".strip() for s in r4["source"])
+        minors = [(c, v) for c, v in sorted(self.kb["courses"].items()) if v["category"] == "minor_aids"]
+        lines = ["AI&DS minor courses in my knowledge base:"]
+        lines += [f"  - {c} {v['title']} ({v['slot'].get('minor', 'minor')}, runs in Semester"
+                  f"{'s' if len(v['offered_in']['semesters']) > 1 else ''} "
+                  f"{and_list(v['offered_in']['semesters'])})" for c, v in minors]
+        lines.append(MINOR_NOT_MODELLED)
+        lines.append(f"For a Mechanical student these count as overload (R4, {src}): allowed from Semester "
+                     f"{p['min_semester']}, only with CPI >= {p['min_cpi']}, at most "
+                     f"{p['max_extra_courses_per_semester']} per semester.")
+        if cpi >= p["min_cpi"]:
+            lines.append(f"Your CPI is {cpi}, so you meet the CPI condition (from Semester {p['min_semester']}).")
+        else:
+            lines.append(f"Your CPI is {cpi}, below {p['min_cpi']}, so you are not eligible yet.")
+            routes = unlock_table(cpi, self.student["cpi"]["credits_completed"], self.kb,
+                                  self.student["planning_for_semesters"])
+            lines += [f"  - average SPI {r['spi_needed']} over Semester "
+                      f"{r['semesters'][0]}{'-' + str(r['semesters'][-1]) if len(r['semesters']) > 1 else ''} "
+                      f"-> eligible from Semester {r['unlocks_overload_in']}" for r in routes if r["possible"]]
+        lines.append("Assumption: IIT Patna publishes no CPI cutoff for joining a minor, so I apply "
+                     "Ordinance 8.4(c) (overloading) to minor courses.")
+        lines.append("Other IIT Patna minors are not in my knowledge base.")
+        return "\n".join(lines)
+
+    def on_eligibility(self, intent, message):
+        facts = self.eligibility_facts()
+        keep = set(re.findall(r"\d+\.\d+", facts)) | set(CODE_RE.findall(facts))
+
+        def validate(text):          # the LLM may only rephrase: every number and course code must survive
+            missing = sorted(k for k in keep if k not in text)
+            if missing:
+                return f"dropped {missing}"
+            extra = sorted(set(CODE_RE.findall(text)) - keep)
+            return f"added course codes {extra}" if extra else None
+        reply = self.llm.ask("eligibility", build_context("eligibility", facts=facts), validate=validate)
+        return reply or facts, self.event("plan", "asked about minor eligibility",
+                                          "we looked at whether you can start the AI&DS minor")
 
     # --- gaps ---------------------------------------------------------------
 

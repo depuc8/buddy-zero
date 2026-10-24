@@ -26,6 +26,7 @@ INTENTS = {
     "side_question": "asks a study/learning question, e.g. 'what is backprop?'",
     "topic_search": "asks whether their courses/plan teach a topic, e.g. 'do these courses teach volume integrals?'",
     "gap_summary": "asks what they are lacking, weak at, or what their gaps are",
+    "eligibility": "asks which minors, overload or extra courses they are eligible for, without naming a course code",
     "course_question": "asks about the content of one specific course, e.g. 'what part of MA1101 should I focus on?'",
     "greeting": "just says hi/hello, nothing else asked",
     "resume": "wants to pick up where you left off last time",
@@ -119,6 +120,11 @@ def build_context(purpose, **data):
         user = compact({"topic": data["topic"], "matches": data["matches"]}) + \
             f"\n<student_message>{data['question']}</student_message>"
         return [{"role": "system", "content": system}, {"role": "user", "content": user}]
+
+    if purpose == "eligibility":
+        system = (PERSONA + " Rephrase the eligibility answer below for the student, warmly and briefly, in plain "
+                  "text. Keep every number, course code, rule and assumption exactly; add nothing new.")
+        return [{"role": "system", "content": system}, {"role": "user", "content": data["facts"]}]
 
     if purpose == "gap_advice":
         system = (PERSONA + " The student's gaps and strengths were decided by code from their records (given). "
