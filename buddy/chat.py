@@ -102,6 +102,19 @@ def clean_intent(raw, message, kb):
             "cpi": float(cpi) if isinstance(cpi, (int, float)) and not isinstance(cpi, bool) else None}
 
 
+SHORT_TITLE_MAX = 30      # chat plan bullets: titles cut at a word boundary so each bullet stays readable
+
+
+def short_title(title, limit=SHORT_TITLE_MAX):
+    """'Data Analytics and Machine Learning Tools for Engineers' -> 'Data Analytics and Machine…'."""
+    if len(title) <= limit:
+        return title
+    words = title[:limit - 1].rsplit(" ", 1)[0].split()
+    while words and words[-1].lower() in ("and", "for", "of", "the", "in", "to", "with"):
+        words.pop()                     # never end on a dangling small word
+    return " ".join(words) + "…"
+
+
 def topic_of(message):
     """'what is a volume integral?' -> 'volume integral'; 'do these courses teach PCA?' -> 'PCA'."""
     text = QUESTION_LEAD_RE.sub("", message.strip()).strip(" ?.!")
@@ -165,18 +178,58 @@ class Chat:
         lines.append("Want to see your plan, pick up where we left off, or ask something else?")
         return "\n".join(lines)
 
-    def plan_line(self):
-        parts = []
-        for sem in self.student["planning_for_semesters"]:
-            items = [i for i in self.plan["items"] if i["semester"] == sem]
-            courses = [f"{i['code']}" + ("" if i["slot"] == "core" else f" ({i['slot']})")
-                       for i in items if i["slot"] != "self-study"]
-            study = [i for i in items if i["slot"] == "self-study"]
-            if study:
-                courses.append("self-study: " + ", ".join(i["reasons"][0].split(":")[1] for i in study))
-            parts.append(f"Sem {sem}: " + (", ".join(courses) or "core only"))
-        return " | ".join(parts)
+    # --- plan view (code only: offline and deterministic) -----------------
 
+    def plan_summary(self):
+        """One sentence on the plan's idea, from the profile gaps and the goal."""
+        d = self.plan["diagnosis"]
+        build = next((s for s in d["goal_needs"] if s not in d["gaps"]), None)
+        if not d["gaps"]:
+            return f"Your records show no gaps, so the plan builds {build or 'your goal skills'} directly."
+        return (f"The idea: work on your {and_list(d['gaps'])} gap{'s' if len(d['gaps']) > 1 else ''} first, "
+                f"then build {build or 'your goal skills'} on top.")
+
+    def item_reason(self, item):
+        """4-8 words from the item's most informative reason code."""
+        reasons = {r.split(":", 1)[0]: r.split(":", 1)[1] if ":" in r else "" for r in item["reasons"]}
+        if "UNLOCKS" in reasons:
+            target = next((i for i in self.plan["items"] if i["code"] == reasons["UNLOCKS"]), None)
+            when = "next semester" if target and target["semester"] == item["semester"] + 1 else \
+                f"in Semester {target['semester']}" if target else "later"
+            return f"unlocks {reasons['UNLOCKS']} {when}"
+        phrases = [("REQUESTED", "the course you asked for"),
+                   ("CLOSES_GAP", "targets your {} gap"),
+                   ("HELPS_WITH_GAP", "touches on your {} gap"),
+                   ("GOAL", "builds {} for your goal"),
+                   ("ONLY_OPTION", "fills the required {} slot"),
+                   ("CORE", "required Mechanical core course")]
+        for key, text in phrases:
+            if key in reasons:
+                return text.format(reasons[key])
+        return "part of your plan"
+
+    def semester_block(self, sem, label=""):
+        items = [i for i in self.plan["items"] if i["semester"] == sem]
+        if all(i["slot"] == "core" for i in items):          # nothing to choose
+            return [f"Semester {sem}{label}: core only"]
+        lines = [f"Semester {sem}{label}:"]
+        for i in items:
+            if i["slot"] != "self-study":
+                lines.append(f"  - {i['code']} {short_title(i['title'])} ({i['slot']}): {self.item_reason(i)}")
+        study = [i for i in items if i["slot"] == "self-study"]
+        if study:
+            hours = sum(int(r.split(":")[1]) for i in study for r in i["reasons"] if r.startswith("HOURS:"))
+            parts = [f"{i['reasons'][0].split(':', 1)[1]} ({i['code']} topics)" for i in study]
+            lines.append(f"  - Self-study{f', {hours} h/week' if hours else ''}: revise {and_list(parts)}")
+        return lines
+
+    def plan_view(self, semesters=None):
+        planning = self.student["planning_for_semesters"]
+        lines = [self.plan_summary()]
+        for sem in semesters or planning:
+            lines += self.semester_block(sem, " (next)" if sem == planning[0] else "")
+        lines.append(f'Ask "why <code>?" for the full reason behind any course.')
+        return "\n".join(lines)
     def follow_up(self, options):
         """Pick the first follow-up that was not shown last turn. options: [(action dict, text)], best first.
 
@@ -207,8 +260,6 @@ class Chat:
         if intent == "off_topic":
             return [({"action": "semester"}, f"Want to get back to your Sem {sem} plan?"),
                     ({"action": "none"}, "Or ask me a study question, like 'what is backprop?'")]
-        if intent == "show_plan":
-            return [({"action": "reasons"}, "Want the reason for any of these?")]
         return []
 
     def with_follow_up(self, reply, intent, **topic):
@@ -286,17 +337,11 @@ class Chat:
     # --- handlers (code decides; the LLM only phrases) ----------------------
 
     def on_show_plan(self, intent, message):
-        reply = f"Your plan: {self.plan_line()}\n(Run `python -m buddy plan` for every reason and source.)"
-        return self.with_follow_up(reply, "show_plan"), \
-            self.event("plan", "looked at the plan", "we went through your plan")
+        return self.plan_view(), self.event("plan", "looked at the plan", "we went through your plan")
 
     def on_show_semester(self, intent, message):
         sem = self.student["planning_for_semesters"][0]
-        items = [i for i in self.plan["items"] if i["semester"] == sem]
-        lines = [f"Semester {sem}:"] + [
-            f"  {i['code']} {i['title']} ({i['slot']})" if i["slot"] != "self-study"
-            else f"  self-study: revise {i['code']} topics for {i['reasons'][0].split(':', 1)[1]}" for i in items]
-        return self.with_follow_up("\n".join(lines), "show_plan"), \
+        return self.plan_view([sem]), \
             self.event("plan", f"looked at the Sem {sem} plan", f"we went through Semester {sem}")
 
     def on_resume(self, intent, message):

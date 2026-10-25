@@ -77,7 +77,8 @@ def test_yes_to_the_offer_shows_that_semester(chat):
     assert reply.endswith("Want to get back to your Sem 4 plan?")
     reply, intent = chat.handle("yes")
     assert intent == "accept_offer"
-    assert reply.startswith("Semester 4:") and "CS2207 Introduction to Data Science (IDE-I)" in reply
+    assert reply.splitlines()[1] == "Semester 4 (next):"
+    assert "  - CS2207 Introduction to Data Science (IDE-I): targets your probability and statistics gap" in reply
 
 
 def test_what_if_shows_unlocked_overload_without_saving(chat, conn):
@@ -340,10 +341,10 @@ def test_course_answer_with_a_non_kb_topic_falls_back(conn, kb, tmp_path, monkey
 def test_follow_up_differs_by_intent(chat):
     course = chat.handle("what portion of MA1101 should I focus on")[0].splitlines()[-1]
     off = chat.handle("tell me a joke")[0].splitlines()[-1]
-    plan = chat.handle("show my plan")[0].splitlines()[-1]
+    plan = chat.handle("show my plan")[0].splitlines()[-1]          # a plan answer: no follow-up question
     assert course == "Want to see where MA1101's topics show up later in your plan (ME3105)?"
     assert off == "Want to get back to your Sem 4 plan?"
-    assert plan == "Want the reason for any of these?"
+    assert plan == 'Ask "why <code>?" for the full reason behind any course.'
 
 
 def test_same_follow_up_is_never_shown_twice_in_a_row(chat):
@@ -628,3 +629,34 @@ def test_llm_rephrase_that_drops_a_number_falls_back_to_the_code_answer(conn, kb
                            "side_question": "You need a CPI of 8.0 but you have 7.42. Keep going!"})
     reply, _ = chat.handle("what minors am I eligible for?")
     assert "8.62" in reply and reply.startswith("AI&DS minor courses in my knowledge base:")
+
+
+# --- plan view -------------------------------------------------------------------
+
+def test_plan_reply_is_readable(chat):
+    reply, intent = chat.handle("show my plan")
+    lines = reply.splitlines()
+    assert intent == "show_plan"
+    assert "|" not in reply and "python -m" not in reply
+    assert lines[0] == ("The idea: work on your linear algebra and probability and statistics gaps first, "
+                        "then build machine learning on top.")
+    assert lines[1] == "Semester 4 (next):"
+    assert "  - ME2204 Mechanical Measurements… (core): unlocks ME3101 next semester" in lines
+    assert "  - Self-study, 6 h/week: revise linear algebra (MA1101 topics) and probability and statistics " \
+           "(MA1201 topics)" in lines
+    assert "Semester 6: core only" in lines
+    assert lines[-1] == 'Ask "why <code>?" for the full reason behind any course.'
+
+
+def test_short_title_cuts_at_a_word_boundary():
+    from buddy.chat import SHORT_TITLE_MAX, short_title
+    assert short_title("Computer Graphics") == "Computer Graphics"
+    assert short_title("Numerical Methods for Engineers") == "Numerical Methods…"
+    assert short_title("Data Analytics and Machine Learning Tools for Engineers") == "Data Analytics and Machine…"
+    assert all(len(short_title(t)) <= SHORT_TITLE_MAX for t in ["x " * 40, "Data Analysis and Visualization"])
+
+
+def test_no_terminal_command_hint_left_in_chat():
+    import inspect
+    from buddy import chat as chat_module
+    assert "python -m buddy plan" not in inspect.getsource(chat_module)
