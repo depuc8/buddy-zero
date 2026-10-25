@@ -58,6 +58,12 @@ WHAT_IF_RE = re.compile(r"\bwhat if\b|\bsuppose\b|\bif my (cpi|cgpa) (were|was|i
 SEM_RE = re.compile(r"\b(?:by |at |end of |in )*(?:the )?(?:end of )?sem(?:ester)?\s*(\d)\b", re.IGNORECASE)
 NUMBER_RE = re.compile(r"(?<![\w.])(-?\d+(?:\.\d+)?|nan|inf)(?![\w.])", re.IGNORECASE)
 GOAL_RE = re.compile(r"\bmy (career )?goal\b|\bwhat do i want to (be|do)\b", re.IGNORECASE)
+SELF_REPORT_RE = re.compile(
+    r"\b(i'?m|i am) (really |very |quite |pretty |super )?(good|great|strong|solid|confident|comfortable|bad|weak)\b"
+    r"|\bi (scored|got) \d|\bi prefer\b|\bi (don'?t|do not) (want|like)\b|\bi (have|can spend|can give) (about )?\d+"
+    r"|\bmy (new )?goal is\b|\bi want to become\b|\bi now want\b", re.IGNORECASE)
+GRADE_CLAIM_RE = re.compile(r"\b(got|scored|have|had)\s+(an?\s+)?(AA|AB|BB|BC|CC|CD|DD)\b")
+REPORT_KINDS = ("skill", "test_score", "preference", "hours", "goal")
 REQUEST_RE = re.compile(r"\b(take|add|register|enrol+|drop|swap|instead|fits?)\b|\bwhy\b", re.IGNORECASE)
 OFF_TOPIC_REPLIES = [   # a different wording if the previous reply was also an off-topic refusal
     "I'm your study buddy, so I'll stick to your courses, your plan and learning questions.",
@@ -77,6 +83,7 @@ def fallback_intent(message):
     sem = re.search(r"sem(?:ester)?\s*(\d)", m)
     intent = ("quit" if m in QUIT_WORDS else
               "wellbeing" if WELLBEING_RE.search(m) else
+              "self_report" if (SELF_REPORT_RE.search(m) and not codes) or GRADE_CLAIM_RE.search(message) else
               "gap_summary" if GAP_RE.search(m) else
               "topic_search" if TOPIC_SEARCH_RE.search(m) and not codes else
               "resume" if RESUME_RE.search(m) else
@@ -140,6 +147,42 @@ def check_advice(text):
     if len(lines) > 2 or len(text) > 300:
         return "more than 2 short lines"
     return "mentions course codes" if CODE_RE.search(text) else None
+
+
+def describe_fact(fact):
+    return {"skill": f"your claim about {fact['skill']}",
+            "test_score": f"your {fact['value']}% {fact['skill']} score",
+            "hours": f"{fact['value']} hours a week for self-study",
+            "preference": f"your preference \"{fact['value']}\"",
+            "goal": f"your new goal \"{fact['value']}\""}[fact["kind"]]
+
+
+def trust_label(fact):
+    if fact["kind"] == "test_score":
+        return "self-reported score: stored as tested, marked unverified"
+    return "self-declared, trust low"
+
+
+def extract_fact(message, skills):
+    """Offline fallback extractor (deterministic). Same output shape as the LLM; validated the same way."""
+    low = message.lower()
+    skill = next((s for s in skills if s in low), None)
+    if skill is None:                     # e.g. 'probability quiz' -> 'probability and statistics'
+        skill = next((s for s in skills if s.split()[0] in low and len(s.split()[0]) > 4), None)
+    pct = re.search(r"(\d+(?:\.\d+)?)\s*%", message)
+    hours = re.search(r"(\d+)\s*(?:hours?|hrs?|h)\b", low)
+    if pct and re.search(r"\b(scored|got|quiz|test)\b", low):
+        return {"kind": "test_score", "skill": skill, "value": pct.group(1), "quote": message}
+    if hours:
+        return {"kind": "hours", "skill": None, "value": hours.group(1), "quote": message}
+    if re.search(r"\bmy (new )?goal is\b|\bi want to become\b|\bi now want\b", low):
+        goal = re.split(r"goal is|want to become|now want( to)?", message, flags=re.IGNORECASE)[-1]
+        return {"kind": "goal", "skill": None, "value": goal.strip(" .!") or None, "quote": message}
+    if re.search(r"\bi prefer\b|\bi (don'?t|do not) (want|like)\b", low):
+        return {"kind": "preference", "skill": None, "value": message.strip(), "quote": message}
+    if skill:
+        return {"kind": "skill", "skill": skill, "value": message.strip(), "quote": message}
+    return None
 
 
 def short_option(alt):
@@ -324,6 +367,9 @@ class Chat:
             return intent
         if TOPIC_SEARCH_RE.search(message) and not CODE_RE.search(message.upper()):
             intent["intent"] = "topic_search"
+            return intent
+        if (SELF_REPORT_RE.search(message) and not CODE_RE.search(message.upper())) or GRADE_CLAIM_RE.search(message):
+            intent["intent"] = "self_report"     # code wins: what is stored and what it changes is decided by code
             return intent
         if intent["course_codes"] and DROP_RE.search(message):     # "drop ME3101", "swap CS2207 for MA2206"
             intent["intent"] = "drop_course"
@@ -624,6 +670,105 @@ class Chat:
     def on_topic_search(self, intent, message):
         subject = topic_of(message)
         return self.answer_topic(subject, message), self.event("other", f"asked if the plan covers {subject[:40]}")
+
+    # --- learning from chat: the LLM extracts, code decides ------------------
+
+    def on_self_report(self, intent, message):
+        if GRADE_CLAIM_RE.search(message):
+            return ("I can't change grades from chat: grades come from your grade card. If a grade is wrong, "
+                    "it has to be corrected in the official record (then `reset` reloads it)."), None
+        skills = list(self.kb["policy"]["skill_keywords"])      # the only skills a fact may name
+        raw = self.llm.ask("self_report", build_context("self_report", message=message, skills=skills),
+                           want_json=True)
+        fact = self.valid_fact(raw, skills) if raw is not None else self.valid_fact(extract_fact(message, skills), skills)
+        if fact is None:
+            return ("I want to get that right before I save it. Could you say it more specifically, e.g. "
+                    "\"I scored 70% on a probability quiz\", \"I prefer hands-on courses\" or "
+                    "\"I have 8 hours a week\"?"), None
+        before = self.plan
+        self.store_fact(fact, message)
+        self.student = db.load_student(self.conn, self.sid)
+        self.plan = plan_for(self.student, self.kb)
+        db.save_plan(self.conn, self.plan)
+        return self.what_changed(fact, before), self.event(
+            "plan", f"told me: {message[:60]}", "you told me something new about yourself")
+
+    def valid_fact(self, raw, skills):
+        """Schema check. Returns a clean fact or None (then nothing is stored)."""
+        if not isinstance(raw, dict) or raw.get("kind") not in REPORT_KINDS:
+            return None
+        kind, skill, value = raw["kind"], raw.get("skill"), str(raw.get("value") or "").strip()
+        if skill is not None and skill not in skills:
+            return None
+        if not value or len(value) > 200:
+            return None
+        if kind in ("skill", "test_score") and skill is None:
+            return None
+        if kind == "test_score":
+            pct = re.search(r"(\d+(?:\.\d+)?)", value)
+            if not pct or not 0 <= float(pct.group(1)) <= 100:
+                return None
+            value = pct.group(1)
+        if kind == "hours":
+            n = re.search(r"\d+", value)
+            if not n or not 1 <= int(n.group(0)) <= 80:
+                return None
+            value = n.group(0)
+        return {"kind": kind, "skill": skill, "value": value}
+
+    def store_fact(self, fact, quote):
+        """Append to memory. Skill claims, preferences, hours and goals are self_declared (trust low);
+        an explicit score is stored as tested but marked unverified. Graded facts are never touched."""
+        kind, skill, value = fact["kind"], fact["skill"], fact["value"]
+        if kind == "skill":
+            db.add_learned_fact(self.conn, self.kb, self.sid, "skill", skill, quote, "self_declared", quote)
+        elif kind == "test_score":
+            db.add_learned_fact(self.conn, self.kb, self.sid, "skill", skill,
+                                f"self-reported score {value}% (unverified)", "tested", quote, verified=False)
+        elif kind == "hours":
+            db.add_learned_fact(self.conn, self.kb, self.sid, "preference", "hours",
+                                f"about {value} hours a week free for self-study", "self_declared", quote)
+        elif kind == "preference":
+            db.add_learned_fact(self.conn, self.kb, self.sid, "preference", None, value, "self_declared", quote)
+        else:
+            db.add_learned_fact(self.conn, self.kb, self.sid, "goal", "goal", value, "self_declared", quote)
+
+    def what_changed(self, fact, before):
+        """Code compares the profile and plan before and after, and says why (or why not)."""
+        after = self.plan
+        trust = trust_label(fact)
+        lines = [f"Saved {describe_fact(fact)} ({trust}). I keep the history; nothing older is overwritten."]
+        if fact["skill"]:
+            old = next((s for s in before["diagnosis"]["skills"] if s["skill"] == fact["skill"]), None)
+            new = next(s for s in after["diagnosis"]["skills"] if s["skill"] == fact["skill"])
+            if old and old["level"] == new["level"]:
+                proof = next((e["value"] for e in new["evidence"] if e["source"] == new["decided_by"]), "")
+                lines.append(f"Your {fact['skill']} level stays {new['level']}, because your {new['decided_by']} "
+                             f"evidence ({proof}) still outweighs it.")
+            else:
+                lines.append(f"Your {fact['skill']} level: {old['level'] if old else 'none'} -> {new['level']} "
+                             f"(decided by {new['decided_by']}).")
+        old_items = {(i["code"], i["semester"], i["slot"]) for i in before["items"]}
+        new_items = {(i["code"], i["semester"], i["slot"]) for i in after["items"]}
+        diff = [f"  + {c} Sem {s} ({slot})" for c, s, slot in sorted(new_items - old_items, key=lambda x: (x[1], x[0]))]
+        diff += [f"  - {c} Sem {s} ({slot})" for c, s, slot in sorted(old_items - new_items, key=lambda x: (x[1], x[0]))]
+        hours = (before["diagnosis"]["self_study_hours"], after["diagnosis"]["self_study_hours"])
+        if hours[0] != hours[1]:
+            diff.append(f"  ~ self-study: {hours[0]} -> {hours[1]} h/week")
+        if before["diagnosis"]["goal"] != after["diagnosis"]["goal"]:
+            diff.append(f"  ~ goal now needs: {and_list(after['diagnosis']['goal_needs']) or 'no skills I can match'}")
+        tags = set(after["diagnosis"]["preference_tags"]) - set(before["diagnosis"]["preference_tags"])
+        if tags:
+            diff.append(f"  ~ new preference in scoring: {', '.join(sorted(tags))}")
+        elif fact["kind"] == "preference" and after["diagnosis"]["preference_tags"]:
+            lines.append(f"That preference ({', '.join(after['diagnosis']['preference_tags'])}) was already counted "
+                         f"in course scoring, so courses with practical hours already get a small bonus.")
+        if diff:
+            lines.append("What changed in your plan:")
+            lines += diff
+        else:
+            lines.append("This doesn't change your plan.")
+        return "\n".join(lines)
 
     # --- the student's own numbers ------------------------------------------
 

@@ -26,7 +26,10 @@ CREATE TABLE IF NOT EXISTS facts (
     kind TEXT,            -- skill | goal | preference | request | constraint
     subject TEXT,         -- e.g. 'linear algebra' for a skill fact
     value TEXT, source TEXT, trust TEXT, date TEXT,
-    origin TEXT           -- seed | chat
+    origin TEXT,          -- seed | chat
+    quote TEXT,           -- the student's own words, for facts learned in chat
+    created_at TEXT,
+    verified INTEGER DEFAULT 1   -- 0 = a self-reported score (stored as 'tested' but not checked)
 );
 CREATE TABLE IF NOT EXISTS turns (
     id INTEGER PRIMARY KEY, student_id TEXT, session INTEGER,
@@ -62,6 +65,10 @@ def connect(path=DB_PATH):
         conn = sqlite3.connect(path)
         conn.row_factory = sqlite3.Row
         conn.executescript(SCHEMA)
+        have = {r["name"] for r in conn.execute("PRAGMA table_info(facts)")}
+        for column in ("quote TEXT", "created_at TEXT", "verified INTEGER DEFAULT 1"):   # older databases
+            if column.split()[0] not in have:
+                conn.execute(f"ALTER TABLE facts ADD COLUMN {column}")
         return conn
     except sqlite3.DatabaseError as e:
         raise DBError(f"{path} is damaged or not a database ({e}). "
@@ -139,7 +146,7 @@ def load_student(conn, student_id):
         "SELECT code, semester, grade, source, trust FROM completed_courses "
         "WHERE student_id = ? ORDER BY semester, code", (student_id,)).fetchall()
     facts = conn.execute(
-        "SELECT kind, subject, value, source, trust, date, origin FROM facts "
+        "SELECT kind, subject, value, source, trust, date, origin, quote, created_at, verified FROM facts "
         "WHERE student_id = ? ORDER BY id", (student_id,)).fetchall()
     return {
         "id": row["id"], "name": row["name"], "programme": row["programme"],
@@ -173,6 +180,19 @@ def current_plan(conn, student_id):
     row = conn.execute("SELECT plan_json FROM plans WHERE student_id = ? AND is_current = 1",
                        (student_id,)).fetchone()
     return json.loads(row["plan_json"]) if row else None
+
+
+# --- facts learned in chat ------------------------------------------------------
+
+def add_learned_fact(conn, kb, student_id, kind, subject, value, source, quote, verified=True):
+    """Append (never replace) a fact from chat. Trust comes from trust_policy; graded facts are never touched."""
+    if source not in ("self_declared", "tested"):
+        raise ValueError(f"chat can only add self_declared or tested facts, not {source!r}")
+    conn.execute(
+        "INSERT INTO facts (student_id, kind, subject, value, source, trust, date, origin, quote, created_at, "
+        "verified) VALUES (?, ?, ?, ?, ?, ?, date('now'), 'chat', ?, datetime('now'), ?)",
+        (student_id, kind, subject, value, source, trust_for(source, kb), quote, int(verified)))
+    conn.commit()
 
 
 # --- conversation memory -------------------------------------------------------

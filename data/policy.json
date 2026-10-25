@@ -28,7 +28,12 @@
     "closes_gap": 2,
     "helps_with_gap": 1,
     "goal_skill": 1,
-    "overlap": -1
+    "overlap": -1,
+    "hands_on": 1
+  },
+  "preference_keywords": {
+    "_how": "a stored preference whose text contains one of these phrases switches the tag on; hands_on gives the selection_weights.hands_on bonus to courses with practical hours (P > 0 in ltp)",
+    "hands_on": ["hands-on", "hands on", "practical", "applied", "theory-heavy", "theory heavy", "heavy theory", "too theoretical", "labs"]
   },
   "goal_skills": {
     "_how": "if any 'match' phrase appears as a whole word in the student's goal text (case-insensitive), the goal needs these skills",

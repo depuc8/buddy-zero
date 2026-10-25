@@ -86,13 +86,20 @@ def goal_needs(goal_text, kb):
     return needs
 
 
+def preference_tags(facts, kb):
+    """Tags (e.g. 'hands_on') switched on by any stored preference text, via policy preference_keywords."""
+    texts = [f["value"].lower() for f in facts if f["kind"] == "preference"]
+    return [tag for tag, words in kb["policy"]["preference_keywords"].items()
+            if any(w in t for t in texts for w in words)]
+
+
 def diagnose(student, kb):
     facts = student["facts"]
     skills = []
     for name in dict.fromkeys(f["subject"] for f in facts if f["kind"] == "skill"):
         skills.append(resolve_skill(name, [f for f in facts if f["kind"] == "skill" and f["subject"] == name],
                                     student, kb))
-    goal = next(f for f in facts if f["kind"] == "goal")
+    goal = [f for f in facts if f["kind"] == "goal"][-1]          # history is kept; the latest goal counts
     hours = None
     for f in facts:
         m = HOURS_RE.search(f["value"]) if f["kind"] == "preference" else None
@@ -108,4 +115,5 @@ def diagnose(student, kb):
         "goal_source": goal["source"],
         "goal_needs": goal_needs(goal["value"], kb),
         "self_study_hours": hours,
+        "preference_tags": preference_tags(facts, kb),
     }

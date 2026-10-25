@@ -60,12 +60,22 @@ def skill_reasons(course, diag, kb):
     return reasons
 
 
+def practical_hours(course):
+    """P in 'L-T-P' (e.g. '3-0-2' -> 2.0)."""
+    return float(course["ltp"].split("-")[2])
+
+
+def hands_on_match(course, diag):
+    return "hands_on" in diag.get("preference_tags", []) and practical_hours(course) > 0
+
+
 def score(course, diag, kb, fixed):
     w = kb["policy"]["selection_weights"]
     kinds = [r.split(":")[0] for r in skill_reasons(course, diag, kb)]
     clash = len(overlaps(course["code"], kb) & fixed)
     return (w["closes_gap"] * kinds.count("CLOSES_GAP") + w["helps_with_gap"] * kinds.count("HELPS_WITH_GAP")
-            + w["goal_skill"] * kinds.count("GOAL") + w["overlap"] * clash)
+            + w["goal_skill"] * kinds.count("GOAL") + w["overlap"] * clash
+            + w["hands_on"] * hands_on_match(course, diag))
 
 
 def requests_from(student, kb):
@@ -228,6 +238,9 @@ def make_plan(student, diag, kb, cpi, requests):
                                  "problems": [f"{code} is not open to {student['department']} students"],
                                  "alternatives": []})
 
+    for it in items:          # the stored hands-on preference, visible in the reasons
+        if it["slot"] != "self-study" and hands_on_match(courses[it["code"]], diag):
+            it["reasons"].append(f"HANDS_ON:{practical_hours(courses[it['code']]):g}")
     items.sort(key=lambda i: (i["semester"], SLOT_ORDER[i["slot"]], i["code"]))
     request_entries = check_requests(requests, items, student, kb, cpi, unlock)
     asked = {e["code"] for e in request_entries}

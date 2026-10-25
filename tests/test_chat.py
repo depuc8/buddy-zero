@@ -725,3 +725,91 @@ def test_goal_question(chat):
 
 def test_what_if_still_works(chat):
     assert chat.handle("what if my cpi were 8.1")[1] == "what_if_cpi"
+
+
+# --- learning from chat --------------------------------------------------------------
+
+def learned(conn):
+    return [dict(r) for r in conn.execute(
+        "SELECT kind, subject, value, source, trust, verified, quote, created_at FROM facts WHERE origin = 'chat'")]
+
+
+def test_skill_claim_is_stored_self_declared_and_keeps_the_gap(chat, conn):
+    reply, intent = chat.handle("I'm really good at linear algebra")
+    assert intent == "self_report"
+    [fact] = learned(conn)
+    assert (fact["kind"], fact["subject"], fact["source"], fact["trust"]) == \
+        ("skill", "linear algebra", "self_declared", "low")
+    assert fact["quote"] == "I'm really good at linear algebra" and fact["created_at"]
+    assert "linear algebra" in chat.plan["diagnosis"]["gaps"]
+    assert "stays gap, because your graded evidence (MA1101 grade CD (5/10)) still outweighs it" in reply
+    assert "This doesn't change your plan." in reply
+
+
+def test_quiz_score_is_stored_as_an_unverified_self_report(chat, conn):
+    reply, _ = chat.handle("I scored 85% on a probability quiz")
+    [fact] = learned(conn)
+    assert (fact["subject"], fact["source"], fact["verified"]) == ("probability and statistics", "tested", 0)
+    assert fact["value"] == "self-reported score 85% (unverified)"
+    assert "self-reported score: stored as tested, marked unverified" in reply
+    assert "probability and statistics" in chat.plan["diagnosis"]["gaps"]     # the graded CC still decides
+
+
+def test_malformed_extraction_stores_nothing(conn, kb, tmp_path, monkeypatch):
+    chat, _ = online_chat(conn, kb, tmp_path, monkeypatch,
+                          {"intent": json.dumps({"intent": "self_report"}),
+                           "side_question": json.dumps({"kind": "skill", "skill": "astrology", "value": "great"})})
+    reply, _ = chat.handle("I'm really good at reading the stars")
+    assert learned(conn) == [] and reply.startswith("I want to get that right before I save it.")
+
+
+@pytest.mark.parametrize("bad", [{"kind": "grade", "skill": None, "value": "AA"},
+                                 {"kind": "test_score", "skill": "python", "value": "150"},
+                                 {"kind": "hours", "skill": None, "value": "lots"},
+                                 {"kind": "skill", "skill": None, "value": "good"},
+                                 "not a dict"])
+def test_schema_rejects_bad_candidates(chat, bad):
+    assert chat.valid_fact(bad, list(chat.kb["policy"]["skill_keywords"])) is None
+
+
+def test_hours_change_the_self_study_and_history_is_kept(chat, conn):
+    chat.handle("I have 10 hours a week")
+    reply, _ = chat.handle("I have 4 hours a week")
+    assert [f["value"] for f in learned(conn)] == ["about 10 hours a week free for self-study",
+                                                    "about 4 hours a week free for self-study"]
+    assert "  ~ self-study: 10 -> 4 h/week" in reply
+    assert chat.plan["diagnosis"]["self_study_hours"] == 4
+
+
+def test_grades_can_not_be_changed_from_chat(chat, conn):
+    reply, intent = chat.handle("I got AA in calculus")
+    assert intent == "self_report" and reply.startswith("I can't change grades from chat")
+    assert learned(conn) == []
+
+
+def test_reset_clears_learned_facts(chat, conn, kb):
+    chat.handle("I'm really good at linear algebra")
+    assert learned(conn)
+    db.reset(conn, kb)
+    assert learned(conn) == []
+
+
+def test_extraction_context_sends_only_the_message_and_allowed_skills(kb):
+    from buddy.context import build_context
+    msgs = build_context("self_report", message="I prefer labs", skills=list(kb["policy"]["skill_keywords"]))
+    text = json.dumps(msgs)
+    assert "I prefer labs" in text and "linear algebra" in text
+    for private in ("7.42", "MA1101", "CD", "Become an ML engineer", "CS2207"):
+        assert private not in text, private
+
+
+def test_hands_on_preference_scores_practical_courses(student, kb):
+    from buddy.planner import plan_for, score
+    plan = plan_for(student, kb)
+    assert plan["diagnosis"]["preference_tags"] == ["hands_on"]         # from the seeded preference
+    me2204 = next(i for i in plan["items"] if i["code"] == "ME2204")
+    assert "HANDS_ON:2" in me2204["reasons"]
+    cs3103 = kb["courses"]["CS3103"]                                     # 3-0-3
+    base = score(cs3103, plan["diagnosis"], kb, set())
+    kb["policy"]["selection_weights"]["hands_on"] = 5
+    assert score(cs3103, plan["diagnosis"], kb, set()) == base + 4      # weight comes from policy.json

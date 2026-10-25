@@ -25,6 +25,7 @@ INTENTS = {
     "explain_item": "asks why a course is (or is not) in the plan (fill course_codes)",
     "side_question": "asks a study/learning question, e.g. 'what is backprop?'",
     "topic_search": "asks whether their courses/plan teach a topic, e.g. 'do these courses teach volume integrals?'",
+    "self_report": "tells you something about themselves: a skill claim, a quiz/test score, a preference, free hours, or a new goal",
     "cpi": "asks about their own CPI, SPI or grades, or what SPI they need to reach a target CPI",
     "goal": "asks what their goal is",
     "gap_summary": "asks what they are lacking, weak at, or what their gaps are",
@@ -124,6 +125,16 @@ def build_context(purpose, **data):
                   f"Reply with ONLY this JSON: {compact(schema)}")
         user = compact({"topic": data["topic"], "matches": data["matches"]}) + \
             f"\n<student_message>{data['question']}</student_message>"
+        return [{"role": "system", "content": system}, {"role": "user", "content": user}]
+
+    if purpose == "self_report":
+        # extraction only: the message and the allowed values; no profile, grades or plan are sent
+        schema = {"kind": "skill|test_score|preference|hours|goal", "skill": "<one of skills, or null>",
+                  "value": "<short text; for test_score the percent, for hours a number>",
+                  "quote": "<the student's exact words>"}
+        system = (PERSONA + " Extract ONE fact the student states about themselves. Use only what they said. "
+                  f"Allowed skills: {compact(data['skills'])}. Reply with ONLY this JSON: {compact(schema)}")
+        user = f"<student_message>{data['message']}</student_message>"
         return [{"role": "system", "content": system}, {"role": "user", "content": user}]
 
     if purpose == "eligibility":

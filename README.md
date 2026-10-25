@@ -60,6 +60,7 @@ Approximate tokens and latency per call, from `logs/llm_calls.jsonl`, and the li
 | `course_question` (one course's topics) | ~470 | ~800 | ~12 s | 20 s × 3 |
 | `topic_search` (only the KB matches code found) | not yet measured | | | 20 s × 3 |
 | `gap_advice` (≤ 2 lines, after code lists the gaps) | not yet measured | | | 20 s × 3 |
+| `self_report` (extract one fact; only the message + skill names) | not yet measured | | | 20 s × 3 |
 
 Completion counts include the model's reasoning tokens. Cached repeats cost 0 tokens and no time. Retries back off
 2 s, 4 s (+ jitter) and print a "model is slow, retrying" line; after the last attempt the template text is used.
@@ -80,6 +81,12 @@ Completion counts include the model's reasoning tokens. Cached repeats cost 0 to
 **To change data:** edit `data/*.json`, then run `python -m buddy reset` to apply. The student profile is
 copied into `data/buddy.db` at the first run, so edits to `student_profile.json` only take effect after a reset.
 Grades live only in `completed_courses`; the graded evidence text is rebuilt from them.
+
+**Learning from chat:** when the student says something about themselves ("I'm good at linear algebra",
+"I scored 85% on a probability quiz", "I prefer hands-on courses", "I have 8 hours a week"), the LLM only
+extracts one fact; code validates it, appends it to `facts` (origin `chat`, with the quote and a timestamp,
+trust from `trust_policy`) and re-plans. Claims are `self_declared` (trust low); an explicit score is stored as
+`tested` but `verified = 0`. Graded facts are never changed from chat, and `reset` removes all learned facts.
 
 Keys starting with `_` in the JSON files are notes for humans; the loader drops them, so code never
 reads them and they never reach the LLM.

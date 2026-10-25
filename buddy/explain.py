@@ -23,6 +23,7 @@ TEMPLATES = {
     "AVOIDS_OVERLAP": "Chosen instead of {arg}, which mostly repeats a core course you take anyway.",
     "OVERLAPS": "Trade-off: it shares topics with {arg} ({overlap}).",
     "REQUESTED": "You asked for this course.",
+    "HANDS_ON": "It has {arg} practical hours a week, which fits your hands-on preference.",
     "ALSO_OFFERED": "Alternative: it also runs in Semester {arg}, if you want a lighter semester now.",
     "WEAK_BACKGROUND": "Warning: it relies on {arg}, where your grade was {arg_grade}.",
     "MISSING_BACKGROUND": "Warning: {arg} is recommended background and is not in your plan before it.",
