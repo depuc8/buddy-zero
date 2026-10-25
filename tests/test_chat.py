@@ -660,3 +660,68 @@ def test_no_terminal_command_hint_left_in_chat():
     import inspect
     from buddy import chat as chat_module
     assert "python -m buddy plan" not in inspect.getsource(chat_module)
+
+
+# --- the student's own data ---------------------------------------------------------
+
+@pytest.mark.parametrize("message", ["What is my CPI?", "whats my cgpa", "what SPI do I need for 8.5?",
+                                     "how are my grades", "my target is 8.5"])
+def test_own_data_questions_route_to_cpi(message):
+    assert fallback_intent(message)["intent"] == "cpi"
+
+
+def test_what_is_my_cpi(chat):
+    reply, intent = chat.handle("What is my CPI?")
+    assert intent == "cpi" and reply.startswith("Your CPI is 7.42 after Semester 3 (66 credits).")
+
+
+def test_my_grades_lists_them_from_the_profile(chat):
+    reply, _ = chat.handle("what are my grades")
+    assert "  - MA1101 Calculus and Linear Algebra: CD (Semester 1)" in reply
+
+
+def test_target_cpi_leads_with_the_earliest_possible_semester(chat):
+    reply, _ = chat.handle("What SPI do I need for 8.5?")
+    lines = reply.splitlines()
+    assert lines[1] == ("To reach 8.5 by the end of Semester 6, you need an average SPI of 9.65 over "
+                        "Semesters 4-6.")
+    assert "  - by end of Sem 4: SPI 11.89, not possible (best reachable CPI 8.04)" in lines
+    assert "  - by end of Sem 5: SPI 10.22, not possible (best reachable CPI 8.42)" in lines
+    assert "  - by end of Sem 7: average SPI 9.36 over Semesters 4-7" in lines
+
+
+def test_target_cpi_for_a_named_semester(chat):
+    reply, _ = chat.handle("what spi do I need for 8.5 by semester 5")
+    assert reply.splitlines()[1].startswith("Reaching 8.5 by the end of Semester 5 is not possible")
+    assert "the best you can reach by then is 8.42" in reply
+
+
+@pytest.mark.parametrize("bad", ["12", "-1"])
+def test_target_cpi_is_validated(chat, bad):
+    assert chat.handle(f"what spi do I need for {bad}")[0].startswith("A CPI runs from 0 to 10")
+
+
+def test_cpi_question_goes_to_code_even_if_the_llm_says_side_question(conn, kb, tmp_path, monkeypatch):
+    chat, sent = online_chat(conn, kb, tmp_path, monkeypatch, {"intent": json.dumps({"intent": "side_question"})})
+    reply, intent = chat.handle("What is my CPI?")
+    assert intent == "cpi" and "7.42" in reply
+    assert [p for p, _ in sent] == ["intent"]                   # no side-question LLM call was made
+
+
+def test_side_question_context_knows_cpi_and_goal(conn, kb, tmp_path, monkeypatch):
+    chat, sent = online_chat(conn, kb, tmp_path, monkeypatch,
+                             {"intent": json.dumps({"intent": "side_question"}), "side_question": "Sure."})
+    chat.handle("how do I study better for exams?")
+    system, user = next(m for p, m in sent if p == "side_question")
+    assert "never say you lack their data" in system["content"]
+    assert "Your CPI is 7.42 after Semester 3 (66 credits)." in user["content"]
+    assert "Become an ML engineer" in user["content"]
+
+
+def test_goal_question(chat):
+    reply, intent = chat.handle("what is my goal?")
+    assert intent == "goal" and reply.startswith("Your goal: Become an ML engineer")
+
+
+def test_what_if_still_works(chat):
+    assert chat.handle("what if my cpi were 8.1")[1] == "what_if_cpi"

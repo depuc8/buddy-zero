@@ -78,3 +78,15 @@ def test_graded_evidence_text_follows_completed_courses(student, kb):
     assert la["level"] == "strength" and la["status"] == "confirmed"
     prog = skill(diagnose(student, kb), "programming fundamentals and data structures")
     assert prog["evidence"][0]["value"] == "CS1101 grade AB (9/10), CS1201 grade BB (8/10)"
+
+
+@pytest.mark.parametrize("target, spis, possible", [
+    (8.0, [9.82, 8.92, 8.62, 8.46], [True, True, True, True]),
+    (8.5, [11.89, 10.22, 9.65, 9.36], [False, False, True, True]),
+])
+def test_target_table_any_target(kb, target, spis, possible):
+    rows = cpi.target_table(7.42, 66.0, kb, [4, 5, 6, 7], target)
+    assert [r["spi_needed"] for r in rows] == spis
+    assert [r["possible"] for r in rows] == possible
+    assert [r["max_cpi"] for r in rows] == [8.04, 8.42, 8.67, 8.86]      # all 10s from now on
+    assert [r["by_end_of"] for r in rows] == [4, 5, 6, 7]

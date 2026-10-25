@@ -8,7 +8,7 @@ Nothing typed in the chat can change the rules or the plan: rules are code.
 import re
 
 from buddy import db
-from buddy.cpi import CPI_MAX, CPI_MIN, unlock_table, valid_cpi
+from buddy.cpi import CPI_MAX, CPI_MIN, target_table, unlock_table, valid_cpi
 from buddy.context import INTENTS, build_context
 from buddy.explain import SLOT_NOTES, explain_entries, item_key, template_why, with_options
 from buddy.llm import unknown_codes
@@ -53,6 +53,11 @@ ON_TOPIC_RE = re.compile(r"\b(minors?|ides?|electives?|cpi|spi|credits?|prerequi
 # The AI&DS minor's full list, per the user (AIDS p.5): CS2202 is part of it but is NOT in courses.json,
 # so it is only mentioned, never planned.
 MINOR_NOT_MODELLED = "The full AI&DS minor also includes CS2202, which isn't modelled in my knowledge base."
+CPI_WORD_RE = re.compile(r"\b(cpi|cgpa|spi|sgpa|my grades?|target)\b", re.IGNORECASE)
+WHAT_IF_RE = re.compile(r"\bwhat if\b|\bsuppose\b|\bif my (cpi|cgpa) (were|was|is)\b", re.IGNORECASE)
+SEM_RE = re.compile(r"\b(?:by |at |end of |in )*(?:the )?(?:end of )?sem(?:ester)?\s*(\d)\b", re.IGNORECASE)
+NUMBER_RE = re.compile(r"(?<![\w.])(-?\d+(?:\.\d+)?|nan|inf)(?![\w.])", re.IGNORECASE)
+GOAL_RE = re.compile(r"\bmy (career )?goal\b|\bwhat do i want to (be|do)\b", re.IGNORECASE)
 REQUEST_RE = re.compile(r"\b(take|add|register|enrol+|drop|swap|instead|fits?)\b|\bwhy\b", re.IGNORECASE)
 OFF_TOPIC_REPLIES = [   # a different wording if the previous reply was also an off-topic refusal
     "I'm your study buddy, so I'll stick to your courses, your plan and learning questions.",
@@ -75,7 +80,9 @@ def fallback_intent(message):
               "gap_summary" if GAP_RE.search(m) else
               "topic_search" if TOPIC_SEARCH_RE.search(m) and not codes else
               "resume" if RESUME_RE.search(m) else
-              "what_if_cpi" if cpi else
+              "what_if_cpi" if cpi and WHAT_IF_RE.search(m) else
+              "cpi" if CPI_WORD_RE.search(m) and not codes else
+              "goal" if GOAL_RE.search(m) else
               "explain_item" if codes and re.search(r"\bwhy\b", m) else
               "drop_course" if codes and DROP_RE.search(m) else
               "course_question" if codes and m.endswith("?") and not REQUEST_RE.search(m) and not sem
@@ -305,6 +312,13 @@ class Chat:
         if GAP_RE.search(message):           # code wins: gaps come from profile.py, not from the LLM
             intent["intent"] = "gap_summary"
             return intent
+        if CPI_WORD_RE.search(message) and not WHAT_IF_RE.search(message) and not CODE_RE.search(message.upper()) \
+                and not ELIGIBILITY_RE.search(message):
+            intent["intent"] = "cpi"            # code wins: the student's own numbers come from the profile
+            return intent
+        if GOAL_RE.search(message):
+            intent["intent"] = "goal"
+            return intent
         if ELIGIBILITY_RE.search(message) and not CODE_RE.search(message.upper()):
             intent["intent"] = "eligibility"    # code wins: eligibility is a rule check, never off-topic
             return intent
@@ -512,6 +526,7 @@ class Chat:
         events = db.summary_events(self.conn, self.sid)
         turns = db.recent_turns(self.conn, self.sid, 5)[:-1]
         msgs = build_context("side_question", plan=self.plan, diag=self.plan["diagnosis"], question=message,
+                             cpi=self.cpi_status(),
                              summary="; ".join(e["detail"] for e in events), turns=turns)
         answer = self.llm.ask("side_question", msgs, validate=self.no_plan_claims)
         if answer is None:
@@ -609,6 +624,61 @@ class Chat:
     def on_topic_search(self, intent, message):
         subject = topic_of(message)
         return self.answer_topic(subject, message), self.event("other", f"asked if the plan covers {subject[:40]}")
+
+    # --- the student's own numbers ------------------------------------------
+
+    def cpi_status(self):
+        c = self.student["cpi"]
+        return f"Your CPI is {c['value']} after Semester {c['after_semester']} ({c['credits_completed']:g} credits)."
+
+    def on_cpi(self, intent, message):
+        """CPI, grades and target-CPI questions, all answered by code from the profile and cpi.py."""
+        c = self.student["cpi"]
+        sem_match = SEM_RE.search(message)
+        without_sem = SEM_RE.sub(" ", message)
+        number = NUMBER_RE.search(without_sem)
+        if number is None:
+            lines = [self.cpi_status()]
+            if re.search(r"\bgrades?\b", message, re.IGNORECASE):
+                lines += [f"  - {g['code']} {self.kb['courses'][g['code']]['title']}: {g['grade']} "
+                          f"(Semester {g['semester']})" for g in self.student["completed_courses"]]
+            lines.append('Ask "what SPI do I need for 8.5?" to plan a target CPI.')
+            return "\n".join(lines), None
+        target = valid_cpi(number.group(1))
+        if target is None:
+            return (f"A CPI runs from {CPI_MIN:g} to {CPI_MAX:g}, so I can't plan for {number.group(1)}. "
+                    f"Try a target like 8.5."), None
+        planning = self.student["planning_for_semesters"]
+        rows = target_table(c["value"], c["credits_completed"], self.kb, planning, target)
+        wanted = int(sem_match.group(1)) if sem_match else None
+        lead = next((r for r in rows if r["by_end_of"] == wanted), None) if wanted else \
+            next((r for r in rows if r["possible"]), None)
+
+        def span(r):
+            first, last = r["semesters"][0], r["semesters"][-1]
+            return f"Semester {first}" if first == last else f"Semesters {first}-{last}"
+        lines = [self.cpi_status()]
+        if lead and lead["possible"]:
+            lines.append(f"To reach {target:g} by the end of Semester {lead['by_end_of']}, you need an average SPI of "
+                         f"{lead['spi_needed']:.2f} over {span(lead)}.")
+        elif lead:
+            lines.append(f"Reaching {target:g} by the end of Semester {lead['by_end_of']} is not possible: it would "
+                         f"need an SPI of {lead['spi_needed']:.2f}; the best you can reach by then is "
+                         f"{lead['max_cpi']:.2f}.")
+        else:
+            lines.append(f"Reaching {target:g} is not possible by Semester {planning[-1]}, even with all top grades.")
+        for r in rows:
+            if r["possible"]:
+                lines.append(f"  - by end of Sem {r['by_end_of']}: average SPI {r['spi_needed']:.2f} over {span(r)}")
+            else:
+                lines.append(f"  - by end of Sem {r['by_end_of']}: SPI {r['spi_needed']:.2f}, not possible "
+                             f"(best reachable CPI {r['max_cpi']:.2f})")
+        return "\n".join(lines), self.event("plan", f"target CPI {target:g}", f"we worked out the SPI for a CPI of {target:g}")
+
+    def on_goal(self, intent, message):
+        d = self.plan["diagnosis"]
+        return (f"Your goal: {d['goal']} ({d['goal_source'].replace('_', '-')}). "
+                f"It needs {and_list(d['goal_needs'])}."), None
 
     # --- minor / overload eligibility --------------------------------------
 

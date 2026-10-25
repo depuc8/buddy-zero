@@ -25,6 +25,8 @@ INTENTS = {
     "explain_item": "asks why a course is (or is not) in the plan (fill course_codes)",
     "side_question": "asks a study/learning question, e.g. 'what is backprop?'",
     "topic_search": "asks whether their courses/plan teach a topic, e.g. 'do these courses teach volume integrals?'",
+    "cpi": "asks about their own CPI, SPI or grades, or what SPI they need to reach a target CPI",
+    "goal": "asks what their goal is",
     "gap_summary": "asks what they are lacking, weak at, or what their gaps are",
     "eligibility": "asks which minors, overload or extra courses they are eligible for, without naming a course code",
     "course_question": "asks about the content of one specific course, e.g. 'what part of MA1101 should I focus on?'",
@@ -83,9 +85,12 @@ def build_context(purpose, **data):
         plan, diag = data["plan"], data["diag"]
         system = (PERSONA + " Answer the student's side question briefly (at most 100 words) in plain text: "
                   "no markdown, no bold, no lists. Answer only the question: do not describe their plan, list "
-                  "their courses or mention course codes; the app offers to return to the plan separately.")
+                  "their courses or mention course codes; the app offers to return to the plan separately. "
+                  "You DO know the student's CPI and goal (given below): never say you lack their data. "
+                  "Questions about their CPI, grades, gaps or plan are answered by the app, not by you.")
         payload = {
             "goal": diag["goal"],
+            "cpi": data.get("cpi"),
             "gaps": diag["gaps"], "strengths": diag["strengths"],
             "plan": [f"{i['code']} {i['title']} (Sem {i['semester']}, {i['slot']})" for i in plan["items"]],
             "conversation_summary": data.get("summary") or "",

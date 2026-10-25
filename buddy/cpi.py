@@ -28,23 +28,25 @@ def spi_needed(cpi_now, credits_now, credits_new, target):
     return round((target * (credits_now + credits_new) - cpi_now * credits_now) / credits_new, 2)
 
 
-def unlock_table(cpi_now, credits_now, kb, planning_semesters):
-    """SPI needed to reach the R4 CPI by the end of each future semester.
-
-    One row per semester whose end-of-semester CPI would allow an overload in
-    the next planned semester (R4: min_semester onwards).
-    """
-    r4 = kb["rules"]["R4_OVERLOAD"]["params"]
+def target_table(cpi_now, credits_now, kb, planning_semesters, target):
+    """For each future semester: the average SPI needed from now until its end to reach `target`,
+    whether that is possible (<= the top grade point), and the highest CPI reachable by then (all top grades)."""
     sem_credits = kb["reference"]["mechanical_semester_credits"]
     best = max(kb["reference"]["grade_points"].values())
     rows, block = [], []
-    for sem in planning_semesters[:-1]:
+    for sem in planning_semesters:
         block.append(sem)
-        next_sem = sem + 1
-        if next_sem < r4["min_semester"]:
-            continue
         credits = sum(sem_credits[str(s)]["total"] for s in block)
-        need = spi_needed(cpi_now, credits_now, credits, r4["min_cpi"])
-        rows.append({"semesters": list(block), "credits": credits, "spi_needed": need,
-                     "unlocks_overload_in": next_sem, "possible": need <= best})
+        need = spi_needed(cpi_now, credits_now, credits, target)
+        rows.append({"by_end_of": sem, "semesters": list(block), "credits": credits, "spi_needed": need,
+                     "possible": need <= best, "max_cpi": cpi_after(cpi_now, credits_now, best, credits)})
     return rows
+
+
+def unlock_table(cpi_now, credits_now, kb, planning_semesters):
+    """The target table for R4's min_cpi, kept to the semesters whose end-of-semester CPI would allow an
+    overload in the next planned semester (R4: min_semester onwards)."""
+    r4 = kb["rules"]["R4_OVERLOAD"]["params"]
+    rows = target_table(cpi_now, credits_now, kb, planning_semesters[:-1], r4["min_cpi"])
+    return [dict(r, unlocks_overload_in=r["by_end_of"] + 1) for r in rows
+            if r["by_end_of"] + 1 >= r4["min_semester"]]
