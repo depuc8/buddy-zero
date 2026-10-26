@@ -10,7 +10,7 @@ import re
 from buddy import db
 from buddy.cpi import CPI_MAX, CPI_MIN, target_table, unlock_table, valid_cpi
 from buddy.context import INTENTS, build_context
-from buddy.explain import SLOT_NOTES, explain_entries, item_key, template_why, with_options
+from buddy.explain import SLOT_NOTES, explain_entries, item_key, not_possible_lines, template_why
 from buddy.llm import unknown_codes
 from buddy.planner import matching_topics, overlaps, plan_for
 from buddy.rules import and_list, check_plan, failed_ids, hard_ok
@@ -519,8 +519,8 @@ class Chat:
                     f"Your saved plan stays as it is."), f"{code} Sem {sem} -> allowed, plan unchanged"
         problems = "\n".join(f"  - {p}" for p in entry["problems"])
         whys = explain_entries([entry], self.plan["diagnosis"], self.kb, self.student, self.llm)
-        why = with_options(whys.get(item_key(entry)), entry, self.kb, self.student)
-        return (f"No, {code} {course['title']} can't go in Semester {sem}:\n{problems}\n{why}",
+        block = "\n".join(not_possible_lines(entry, self.kb, self.student, whys.get(item_key(entry))))
+        return (f"No, {code} {course['title']} can't go in Semester {sem}:\n{problems}\n{block}",
                 f"{code} Sem {sem} -> not possible ({', '.join(entry['reasons'])}); "
                 f"options: {', '.join(short_option(a) for a in entry['alternatives']) or 'none'}")
 
@@ -560,11 +560,15 @@ class Chat:
                 continue
             whys = explain_entries(entries, self.plan["diagnosis"], self.kb, self.student, self.llm)
             for e in entries:
-                where = f"Semester {e['semester']} ({e['slot']})" if "slot" in e else \
-                    "not possible" if "problems" in e else "skipped"
-                why = with_options(whys.get(item_key(e)), e, self.kb, self.student) if "problems" in e \
-                    else whys.get(item_key(e)) or template_why(e, self.kb, self.student)
-                out.append(f"{code}, {where}: {why}")
+                if "problems" in e:          # not possible: code bullets, then the structured options
+                    out.append(f"{code} is not possible right now:")
+                    out += [f"  - {p}" for p in e["problems"]]
+                    out += not_possible_lines(e, self.kb, self.student, whys.get(item_key(e)))
+                    continue
+                where = f"Semester {e['semester']} ({e['slot']})" if "slot" in e else "skipped"
+                why = whys.get(item_key(e)) or template_why(e, self.kb, self.student)
+                # the LLM often opens with "CS2207 in Semester 4 ...": then don't add our own header too
+                out.append(why if why.lstrip().upper().startswith(code) else f"{code}, {where}: {why}")
         codes = " and ".join(intent["course_codes"])
         return "\n".join(out), self.event("plan", f"asked why {codes}", f"we went over the reasons for {codes}")
 

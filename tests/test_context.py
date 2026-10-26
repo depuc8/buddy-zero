@@ -93,7 +93,8 @@ def test_llm_text_without_numbers_still_shows_the_options(plan, student, kb, onl
     out = render_plan(plan, student, kb, whys)
     block = out[out.index("✘ CS3103"):out.index("✘ CS2103")]
     assert "Sorry, not this time." in block
-    assert "Options: Meanwhile ME3101" in block and "at least 9.82" in block and "at least 8.62" in block
+    assert "Best options:" in block and "at least 9.82" in block and "at least 8.62" in block
+    assert block.count("8.62") == 1
 
 
 def test_chat_refusal_keeps_the_options_when_llm_drops_them(conn, kb, tmp_path, monkeypatch):

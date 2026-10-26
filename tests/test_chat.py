@@ -813,3 +813,60 @@ def test_hands_on_preference_scores_practical_courses(student, kb):
     base = score(cs3103, plan["diagnosis"], kb, set())
     kb["policy"]["selection_weights"]["hands_on"] = 5
     assert score(cs3103, plan["diagnosis"], kb, set()) == base + 4      # weight comes from policy.json
+
+
+# --- not-possible structure and "why X?" ------------------------------------------
+
+def test_cs3103_refusal_states_each_number_once(chat):
+    reply, _ = chat.handle("can I take CS3103 next semester")
+    assert reply.count("8.62") == 1 and reply.count("9.82") == 1
+    assert "Best options:" in reply and "Options:" not in reply.replace("Best options:", "")
+    lines = reply.splitlines()
+    assert lines[lines.index("Best options:") + 1].startswith("  - now: ME3101 (core) covers similar ground")
+
+
+def test_llm_framing_with_numbers_is_dropped(conn, kb, tmp_path, monkeypatch):
+    def fake(**kwargs):
+        system = kwargs["messages"][0]["content"]
+        if "Classify" in system:
+            text = json.dumps({"intent": "request_course", "course_codes": ["CS3103"], "semester": 4})
+        else:
+            keys = json.loads(system[system.index("exactly these keys: ") + 20:])
+            text = json.dumps({k: "You could do it in Sem 7 with 8.62. Or Sem 5." for k in keys})
+        return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content=text))],
+                               usage=SimpleNamespace(prompt_tokens=1, completion_tokens=1))
+    monkeypatch.setenv("LLM_MODEL", "openrouter/test/model:free")
+    monkeypatch.setenv("LLM_API_KEY", "sk-test")
+    monkeypatch.setattr(llm_module, "completion", fake)
+    chat = Chat(conn, kb, "S01", LLM(conn=conn, log_path=tmp_path / "calls.jsonl"))
+    reply, _ = chat.handle("can I take CS3103 in sem 4")
+    assert reply.count("8.62") == 1 and "You could do it" not in reply
+
+
+def test_llm_framing_keeps_one_sentence_without_numbers():
+    from buddy.explain import framing_sentence
+    assert framing_sentence("Not this time, but the door stays open. Keep going!") == \
+        "Not this time, but the door stays open."
+    assert framing_sentence("Try again at 8.62.") is None and framing_sentence(None) is None
+
+
+def test_why_reply_has_no_duplicated_header(conn, kb, tmp_path, monkeypatch):
+    def fake(**kwargs):
+        system = kwargs["messages"][0]["content"]
+        if "Classify" in system:
+            text = json.dumps({"intent": "explain_item", "course_codes": ["CS2207"]})
+        else:
+            keys = json.loads(system[system.index("exactly these keys: ") + 20:])
+            text = json.dumps({k: "CS2207 in semester 4 builds your probability skills." for k in keys})
+        return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content=text))],
+                               usage=SimpleNamespace(prompt_tokens=1, completion_tokens=1))
+    monkeypatch.setenv("LLM_MODEL", "openrouter/test/model:free")
+    monkeypatch.setenv("LLM_API_KEY", "sk-test")
+    monkeypatch.setattr(llm_module, "completion", fake)
+    chat = Chat(conn, kb, "S01", LLM(conn=conn, log_path=tmp_path / "calls.jsonl"))
+    reply, _ = chat.handle("why CS2207?")
+    assert reply.startswith("CS2207 in semester 4 builds") and reply.count("CS2207") == 1
+
+
+def test_why_offline_keeps_its_header(chat):
+    assert chat.handle("why CS2207?")[0].startswith("CS2207, Semester 4 (IDE-I): It covers several")

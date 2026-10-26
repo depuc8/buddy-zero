@@ -75,29 +75,54 @@ def grade_of(code, student):
     return next((c["grade"] for c in student["completed_courses"] if c["code"] == code), "?")
 
 
-def reason_text(reason, entry, kb, student):
+# Bullets for the "Best options:" list of a not-possible entry (one per alternative code).
+OPTION_TEMPLATES = {
+    "COVERED_BY": "now: {arg} (core) covers similar ground: {overlap}",
+    "IF_SPI": "Semester {spi_sem}, with an average SPI of at least {spi} until then",
+    "IF_SPI_APPROVAL": "Semester {spi_sem}, with an average SPI of at least {spi} and DAPC approval",
+    "PLANNED_IN": "Semester {arg}: it is already planned there",
+}
+
+
+def reason_text(reason, entry, kb, student, templates=None):
     """One sentence for one reason code such as 'UNLOCKS:ME3101'. Unknown codes give ''."""
+    templates = templates or TEMPLATES
     key, _, arg = reason.partition(":")
-    if key == "ONLY_OPTION" and arg in SLOT_NOTES:
+    if key == "ONLY_OPTION" and arg in SLOT_NOTES and templates is TEMPLATES:
         return SLOT_NOTES[arg]
-    if key not in TEMPLATES:
+    if key not in templates:
         return ""
     code = entry["code"]
     spi, _, spi_sem = arg.partition(":")
-    return TEMPLATES[key].format(
+    return templates[key].format(
         arg=arg, code=code, semester=entry.get("semester"),
         arg_title=course_title(arg, kb), arg_grade=grade_of(arg, student),
         code_grade=grade_of(code, student), overlap=overlap_evidence(code, arg, kb),
         spi=spi, spi_sem=spi_sem)
 
 
-def with_options(llm_text, entry, kb, student):
-    """Not-possible entries: the LLM may phrase the 'why', but the best valid options and their
-    SPI numbers always come from the template, so they can never be dropped or changed."""
-    options = template_why(entry, kb, student, ("alternatives",))
+def framing_sentence(llm_text):
+    """At most one LLM sentence of framing, and it must not restate numbers (code shows those)."""
     if not llm_text:
-        return template_why(entry, kb, student, ("reasons", "alternatives"))
-    return f"{llm_text}\nOptions: {options}" if options else llm_text
+        return None
+    first = re.split(r"(?<=[.!?])\s+", llm_text.strip())[0]
+    return None if re.search(r"\d", first) else first
+
+
+def not_possible_lines(entry, kb, student, llm_text=None):
+    """Not-possible entries: the reasons and the best options are code bullets (each number once);
+    the LLM adds at most one framing sentence. Without options, the template reason text is used."""
+    options = [reason_text(a, entry, kb, student, OPTION_TEMPLATES) for a in entry.get("alternatives", [])]
+    options = [o for o in options if o]
+    lines = (["Best options:"] + [f"  - {o}" for o in options]) if options else []
+    framing = framing_sentence(llm_text)
+    if framing:
+        lines.append(framing)
+    elif not options:
+        extra = template_why(entry, kb, student)
+        if extra:
+            lines.append(extra)
+    return lines
 
 
 def template_why(entry, kb, student, keys=("reasons",)):

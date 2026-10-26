@@ -6,7 +6,7 @@ import sys
 import textwrap
 import time
 
-from buddy.explain import conflict_notice, item_key, template_why, with_options
+from buddy.explain import conflict_notice, item_key, not_possible_lines, template_why
 
 MARK = {"hard": "✘", "soft": "⚠", "info": "ℹ"}
 
@@ -172,8 +172,7 @@ def render_plan(plan, student, kb, whys=None):
         lines.append(f"  ✘ {n['code']} {n.get('title', '')} {head}".rstrip())
         for p in n["problems"]:
             lines.append(f"      - {p}")
-        extra = with_options(whys.get(item_key(n)), n, kb, student)
-        lines += [f"      {line}" for line in extra.splitlines()]
+        lines += [f"      {line}" for line in not_possible_lines(n, kb, student, whys.get(item_key(n)))]
 
     if plan["unlock"]:
         r4 = kb["rules"]["R4_OVERLOAD"]["params"]
