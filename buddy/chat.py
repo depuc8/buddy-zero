@@ -64,6 +64,8 @@ SELF_REPORT_RE = re.compile(
     r"|\bmy (new )?goal is\b|\bi want to become\b|\bi now want\b", re.IGNORECASE)
 GRADE_CLAIM_RE = re.compile(r"\b(got|scored|have|had)\s+(an?\s+)?(AA|AB|BB|BC|CC|CD|DD)\b")
 REPORT_KINDS = ("skill", "test_score", "preference", "hours", "goal")
+RECALL_PREV_RE = re.compile(r"\blast time\b|\blast session\b|\bprevious (session|chat|time)\b"
+                            r"|\bwhat (did|have) we (talk|chat|discuss)\w*( about)?\b", re.IGNORECASE)
 REQUEST_RE = re.compile(r"\b(take|add|register|enrol+|drop|swap|instead|fits?)\b|\bwhy\b", re.IGNORECASE)
 OFF_TOPIC_REPLIES = [   # a different wording if the previous reply was also an off-topic refusal
     "I'm your study buddy, so I'll stick to your courses, your plan and learning questions.",
@@ -83,6 +85,7 @@ def fallback_intent(message):
     sem = re.search(r"sem(?:ester)?\s*(\d)", m)
     intent = ("quit" if m in QUIT_WORDS else
               "wellbeing" if WELLBEING_RE.search(m) else
+              "recall_previous" if RECALL_PREV_RE.search(m) else
               "self_report" if (SELF_REPORT_RE.search(m) and not codes) or GRADE_CLAIM_RE.search(message) else
               "gap_summary" if GAP_RE.search(m) else
               "topic_search" if TOPIC_SEARCH_RE.search(m) and not codes else
@@ -183,6 +186,24 @@ def extract_fact(message, skills):
     if skill:
         return {"kind": "skill", "skill": skill, "value": message.strip(), "quote": message}
     return None
+
+
+def best_route_note(entry):
+    """'not possible; best route Sem 7 at SPI 8.62' from a not-possible entry's alternatives."""
+    for alt in entry["alternatives"]:
+        key, _, arg = alt.partition(":")
+        if key in ("IF_SPI", "IF_SPI_APPROVAL"):
+            spi, sem = arg.split(":")
+            return f"not possible; best route Sem {sem} at SPI {spi}"
+        if key == "PLANNED_IN":
+            return f"not possible then; planned in Sem {arg} instead"
+    return "not possible"
+
+
+def join_recalls(phrases):
+    """['we looked at X', 'we went over Y', 'you asked about Z'] -> 'we looked at X, went over Y and you asked about Z'."""
+    out = [phrases[0]] + [p[3:] if p.startswith("we ") and phrases[0].startswith("we ") else p for p in phrases[1:]]
+    return out[0] if len(out) == 1 else ", ".join(out[:-1]) + " and " + out[-1]
 
 
 def short_option(alt):
@@ -316,9 +337,11 @@ class Chat:
         line = self.follow_up(self.follow_up_options(intent, **topic))
         return f"{reply}\n{line}" if line else reply
 
-    def event(self, kind, detail, recall=None, request=None):
-        """request = {codes, semester} so 'pick up where we left off' can re-run the same check."""
-        return {"session": self.session, "kind": kind, "recall": recall, "detail": detail, "request": request}
+    def event(self, kind, detail, recall=None, request=None, outcome=None):
+        """recall: second-person phrase for later sessions; outcome: short result shown with it;
+        request = {codes, semester} so 'pick up where we left off' can re-run the same check."""
+        return {"session": self.session, "kind": kind, "recall": recall, "detail": detail, "request": request,
+                "outcome": outcome}
 
     # --- one turn -----------------------------------------------------------
 
@@ -351,6 +374,9 @@ class Chat:
         intent = clean_intent(raw, message, self.kb) or fallback_intent(message)
         if WELLBEING_RE.search(message):     # code wins: never answer distress with a refusal
             intent["intent"] = "wellbeing"
+            return intent
+        if RECALL_PREV_RE.search(message) and not RESUME_RE.search(message):
+            intent["intent"] = "recall_previous"     # code wins: memory is read from the stored summary
             return intent
         if GAP_RE.search(message):           # code wins: gaps come from profile.py, not from the LLM
             intent["intent"] = "gap_summary"
@@ -403,6 +429,23 @@ class Chat:
         sem = self.student["planning_for_semesters"][0]
         return self.plan_view([sem]), \
             self.event("plan", f"looked at the Sem {sem} plan", f"we went through Semester {sem}")
+
+    def on_recall_previous(self, intent, message):
+        """Every topic of the previous session, from the stored summary events (code, not the LLM)."""
+        events = db.summary_events(self.conn, self.sid)
+        earlier = [e["session"] for e in events if e["session"] < self.session]
+        if not earlier:
+            return "This is our first session, so there's nothing earlier to recall yet.", None
+        last = max(earlier)
+        phrases = []
+        for e in events:
+            if e["session"] == last and e.get("recall"):
+                phrase = e["recall"] + (f" ({e['outcome']})" if e.get("outcome") else "")
+                if phrase not in phrases:
+                    phrases.append(phrase)
+        if not phrases:
+            return "Last time we only said hello; nothing about your plan came up.", None
+        return f"Last time {join_recalls(phrases)}.", None
 
     def on_resume(self, intent, message):
         last = next((e for e in reversed(db.summary_events(self.conn, self.sid)) if e["kind"] == "plan"), None)
@@ -483,26 +526,29 @@ class Chat:
         sem = intent["semester"]
         if "next semester" in message.lower():      # code knows which semester is next, the LLM does not
             sem = self.student["planning_for_semesters"][0]
-        replies, outcomes = [], []
+        replies, outcomes, notes = [], [], []
         for code in codes:
-            text, outcome = self.check_one(code, sem)
+            text, outcome, note = self.check_one(code, sem)
             replies.append(text)
             outcomes.append(outcome)
+            notes.append(note)
         recall = f"we looked at whether {' and '.join(codes)} fits" + (f" in Semester {sem}" if sem else "")
         return "\n\n".join(replies), self.event("plan", "asked for " + "; ".join(outcomes), recall,
-                                                {"codes": codes, "semester": sem})
+                                                {"codes": codes, "semester": sem}, outcome="; ".join(notes))
 
     def check_one(self, code, sem):
+        """Returns (reply, detail for the LLM summary, short outcome for recall)."""
         course = self.kb["courses"].get(code)
         if course is None:
-            return f"{code} is not in my knowledge base, so I can't plan it.", f"{code} -> unknown code"
+            return f"{code} is not in my knowledge base, so I can't plan it.", f"{code} -> unknown code", \
+                "not in my knowledge base"
         done = next((c for c in self.student["completed_courses"] if c["code"] == code), None)
         if done:
             text = f"{code}: already passed (grade {done['grade']}), so it is not re-registered."
             study = next((i for i in self.plan["items"] if i["code"] == code and i["slot"] == "self-study"), None)
             if study:
                 text += f" Your plan revises these topics from it in self-study: {'; '.join(study['topics'])}."
-            return text, f"{code} -> already completed"
+            return text, f"{code} -> already completed", "you already passed it"
         if sem is None:     # earliest semester it runs in the planning window
             sem = next((s for s in self.student["planning_for_semesters"]
                         if s in course["offered_in"]["semesters"]), self.student["planning_for_semesters"][0])
@@ -512,17 +558,19 @@ class Chat:
         if entry is None:
             if planned and planned["semester"] == sem:
                 return f"Yes: {code} is already in your plan for Semester {sem} ({planned['slot']}).", \
-                    f"{code} Sem {sem} -> already planned"
+                    f"{code} Sem {sem} -> already planned", "it is already in your plan"
             skip = next((s for s in self.plan["skips"] if s["code"] == code), None)
             why = f" I picked differently because: {template_why(skip, self.kb, self.student)}" if skip else ""
             return (f"{code} in Semester {sem} would pass every hard rule.{why} "
-                    f"Your saved plan stays as it is."), f"{code} Sem {sem} -> allowed, plan unchanged"
+                    f"Your saved plan stays as it is."), f"{code} Sem {sem} -> allowed, plan unchanged", \
+                "allowed by the rules"
         problems = "\n".join(f"  - {p}" for p in entry["problems"])
         whys = explain_entries([entry], self.plan["diagnosis"], self.kb, self.student, self.llm)
         block = "\n".join(not_possible_lines(entry, self.kb, self.student, whys.get(item_key(entry))))
         return (f"No, {code} {course['title']} can't go in Semester {sem}:\n{problems}\n{block}",
                 f"{code} Sem {sem} -> not possible ({', '.join(entry['reasons'])}); "
-                f"options: {', '.join(short_option(a) for a in entry['alternatives']) or 'none'}")
+                f"options: {', '.join(short_option(a) for a in entry['alternatives']) or 'none'}",
+                best_route_note(entry))
 
     def on_what_if_cpi(self, intent, message):
         typed = CPI_NUMBER_RE.search(message)            # code reads the number too, so the LLM can't hide a bad one
@@ -570,7 +618,7 @@ class Chat:
                 # the LLM often opens with "CS2207 in Semester 4 ...": then don't add our own header too
                 out.append(why if why.lstrip().upper().startswith(code) else f"{code}, {where}: {why}")
         codes = " and ".join(intent["course_codes"])
-        return "\n".join(out), self.event("plan", f"asked why {codes}", f"we went over the reasons for {codes}")
+        return "\n".join(out), self.event("plan", f"asked why {codes}", f"we went over why {codes} is in your plan")
 
     def on_side_question(self, intent, message):
         events = db.summary_events(self.conn, self.sid)
@@ -582,11 +630,12 @@ class Chat:
         if answer is None:
             answer = ("I don't have a reliable answer for that right now (the language model is offline, "
                       "or its answer failed my checks).")
-            return answer, self.event("other", f"side question: {message[:60]}")
+            return answer, self.event("other", f"side question: {message[:60]}",
+                                      f"you asked about {topic_of(message)[:50]}")
         subject = topic_of(message)
         found = self.grounded_matches(subject)
         return self.with_follow_up(answer, "side_question", subject=subject if found else None), \
-            self.event("other", f"side question: {message[:60]}")
+            self.event("other", f"side question: {message[:60]}", f"you asked about {subject[:50]}")
 
     def no_plan_claims(self, text):
         """A side answer is general knowledge only: what the plan covers is answered by code (topic_search),
@@ -673,7 +722,8 @@ class Chat:
 
     def on_topic_search(self, intent, message):
         subject = topic_of(message)
-        return self.answer_topic(subject, message), self.event("other", f"asked if the plan covers {subject[:40]}")
+        return self.answer_topic(subject, message), self.event(
+            "other", f"asked if the plan covers {subject[:40]}", f"we checked whether your courses cover {subject[:40]}")
 
     # --- learning from chat: the LLM extracts, code decides ------------------
 
@@ -1000,7 +1050,7 @@ class Chat:
                              + (f": builds on your {', '.join(links)} topics" if links else ": lists it as background"))
             return "\n".join(lines), None
         if action == "fit":
-            text, _ = self.check_one(code, None)
+            text, _, _ = self.check_one(code, None)
             return text, None
         if action == "connect":            # the side question's own topic, searched in the KB by code
             return self.answer_topic(offer["topic"], f"how does {offer['topic']} connect to my plan?"), None

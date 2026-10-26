@@ -870,3 +870,27 @@ def test_why_reply_has_no_duplicated_header(conn, kb, tmp_path, monkeypatch):
 
 def test_why_offline_keeps_its_header(chat):
     assert chat.handle("why CS2207?")[0].startswith("CS2207, Semester 4 (IDE-I): It covers several")
+
+
+# --- session memory -----------------------------------------------------------------
+
+def test_previous_session_is_recalled_with_all_topics(conn, kb, offline):
+    first = Chat(conn, kb, "S01", offline)
+    first.handle("can I take CS3103 next semester")
+    first.handle("why CS2207?")
+    first.handle("quit")
+    reply, intent = Chat(conn, kb, "S01", offline).handle("what did we talk about last time?")
+    assert intent == "recall_previous"
+    assert reply == ("Last time we looked at whether CS3103 fits in Semester 4 (not possible; best route Sem 7 "
+                     "at SPI 8.62) and went over why CS2207 is in your plan.")
+
+
+def test_recall_in_the_first_session(chat):
+    assert chat.handle("what did we talk about last time?")[0].startswith("This is our first session")
+
+
+def test_recall_only_uses_the_previous_session(conn, kb, offline):
+    Chat(conn, kb, "S01", offline).handle("why CS2207?")
+    Chat(conn, kb, "S01", offline).handle("can I take CS3103 next semester")
+    reply, _ = Chat(conn, kb, "S01", offline).handle("what did we discuss last session")
+    assert "CS3103" in reply and "CS2207" not in reply
