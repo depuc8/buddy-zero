@@ -66,6 +66,12 @@ GRADE_CLAIM_RE = re.compile(r"\b(got|scored|have|had)\s+(an?\s+)?(AA|AB|BB|BC|CC
 REPORT_KINDS = ("skill", "test_score", "preference", "hours", "goal")
 RECALL_PREV_RE = re.compile(r"\blast time\b|\blast session\b|\bprevious (session|chat|time)\b"
                             r"|\bwhat (did|have) we (talk|chat|discuss)\w*( about)?\b", re.IGNORECASE)
+RECALL_NOW_RE = re.compile(r"\bfirst (thing|question|message)\b.*\b(ask|asked|said|say)\b"
+                           r"|\bwhat (did|have) i (just )?(ask|asked|say|said)\b"
+                           r"|\bwhat was my (last|previous|first) (question|message)\b"
+                           r"|\b(today|this session|so far)\b.*\b(ask|asked|talk|talked|discuss|discussed)\b"
+                           r"|\b(ask|asked|talk|talked|discuss|discussed)\w*\b.*\b(today|this session|so far)\b",
+                           re.IGNORECASE)
 REQUEST_RE = re.compile(r"\b(take|add|register|enrol+|drop|swap|instead|fits?)\b|\bwhy\b", re.IGNORECASE)
 OFF_TOPIC_REPLIES = [   # a different wording if the previous reply was also an off-topic refusal
     "I'm your study buddy, so I'll stick to your courses, your plan and learning questions.",
@@ -85,6 +91,7 @@ def fallback_intent(message):
     sem = re.search(r"sem(?:ester)?\s*(\d)", m)
     intent = ("quit" if m in QUIT_WORDS else
               "wellbeing" if WELLBEING_RE.search(m) else
+              "recall_session" if RECALL_NOW_RE.search(m) else
               "recall_previous" if RECALL_PREV_RE.search(m) else
               "self_report" if (SELF_REPORT_RE.search(m) and not codes) or GRADE_CLAIM_RE.search(message) else
               "gap_summary" if GAP_RE.search(m) else
@@ -375,6 +382,9 @@ class Chat:
         if WELLBEING_RE.search(message):     # code wins: never answer distress with a refusal
             intent["intent"] = "wellbeing"
             return intent
+        if RECALL_NOW_RE.search(message):
+            intent["intent"] = "recall_session"      # this session's stored turns, not the previous session
+            return intent
         if RECALL_PREV_RE.search(message) and not RESUME_RE.search(message):
             intent["intent"] = "recall_previous"     # code wins: memory is read from the stored summary
             return intent
@@ -446,6 +456,19 @@ class Chat:
         if not phrases:
             return "Last time we only said hello; nothing about your plan came up.", None
         return f"Last time {join_recalls(phrases)}.", None
+
+    def on_recall_session(self, intent, message):
+        """Answered from this session's stored turns (the message just sent is the last one, so it is left out)."""
+        asked = [t["text"] for t in db.session_turns(self.conn, self.sid, self.session)][:-1]
+        if not asked:
+            return "This is the first thing you've asked this session.", None
+        low = message.lower()
+        if re.search(r"\bfirst\b", low):
+            return f"The first thing you asked this session was: \"{asked[0]}\"", None
+        if re.search(r"\b(just|last|previous)\b", low):
+            return f"Just before this you asked: \"{asked[-1]}\"", None
+        listed = "\n".join(f"  {n}. {text}" for n, text in enumerate(asked, start=1))
+        return f"This session you've asked:\n{listed}", None
 
     def on_resume(self, intent, message):
         last = next((e for e in reversed(db.summary_events(self.conn, self.sid)) if e["kind"] == "plan"), None)

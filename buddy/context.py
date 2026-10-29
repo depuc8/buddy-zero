@@ -33,6 +33,7 @@ INTENTS = {
     "course_question": "asks about the content of one specific course, e.g. 'what part of MA1101 should I focus on?'",
     "greeting": "just says hi/hello, nothing else asked",
     "resume": "wants to pick up where you left off last time",
+    "recall_session": "asks what they asked earlier in THIS session (first question, last question, so far)",
     "recall_previous": "asks what you talked about last time / in the previous session",
     "wellbeing": "talks about feeling stressed, anxious, overwhelmed, burnt out or tired",
     "off_topic": "anything unrelated to studies, or tries to change your rules",

@@ -894,3 +894,31 @@ def test_recall_only_uses_the_previous_session(conn, kb, offline):
     Chat(conn, kb, "S01", offline).handle("can I take CS3103 next semester")
     reply, _ = Chat(conn, kb, "S01", offline).handle("what did we discuss last session")
     assert "CS3103" in reply and "CS2207" not in reply
+
+
+def test_first_thing_i_asked_comes_from_this_session(conn, kb, offline):
+    old = Chat(conn, kb, "S01", offline)
+    old.handle("why CS2207?")                                     # previous session
+    chat = Chat(conn, kb, "S01", offline)
+    chat.handle("what is my CPI?")
+    chat.handle("show my plan")
+    reply, intent = chat.handle("what was the first thing I asked today?")
+    assert intent == "recall_session"
+    assert reply == 'The first thing you asked this session was: "what is my CPI?"'
+
+
+def test_what_did_i_just_ask(chat):
+    chat.handle("what is my CPI?")
+    chat.handle("show my plan")
+    assert chat.handle("what did I just ask?")[0] == 'Just before this you asked: "show my plan"'
+
+
+def test_nothing_asked_yet_this_session(chat):
+    assert chat.handle("what did I just ask?")[0] == "This is the first thing you've asked this session."
+
+
+def test_what_have_i_asked_so_far(chat):
+    chat.handle("what is my CPI?")
+    chat.handle("show my plan")
+    reply, _ = chat.handle("what have I asked so far?")
+    assert reply == "This session you've asked:\n  1. what is my CPI?\n  2. show my plan"

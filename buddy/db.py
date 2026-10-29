@@ -217,6 +217,13 @@ def recent_turns(conn, student_id, n):
     return [dict(r) for r in reversed(rows)]
 
 
+def session_turns(conn, student_id, session, role="student"):
+    """All turns of one session, oldest first (every turn is stored with its session number)."""
+    rows = conn.execute("SELECT text, intent FROM turns WHERE student_id = ? AND session = ? AND role = ? "
+                        "ORDER BY id", (student_id, session, role)).fetchall()
+    return [dict(r) for r in rows]
+
+
 def summary_events(conn, student_id):
     """Events: {session, kind (plan | wellbeing | other), recall (for the greeting), detail (for the LLM)}."""
     row = conn.execute("SELECT text FROM summary WHERE student_id = ?", (student_id,)).fetchone()
