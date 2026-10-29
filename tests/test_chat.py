@@ -922,3 +922,17 @@ def test_what_have_i_asked_so_far(chat):
     chat.handle("show my plan")
     reply, _ = chat.handle("what have I asked so far?")
     assert reply == "This session you've asked:\n  1. what is my CPI?\n  2. show my plan"
+
+
+def test_identical_reply_is_never_sent_twice_in_a_row(chat):
+    first, _ = chat.handle("what is my CPI?")
+    second, _ = chat.handle("what is my CPI?")
+    third, _ = chat.handle("what is my CPI?")
+    assert second != first and "7.42" in second and second.startswith("Nothing has changed since you asked")
+    assert third != second
+
+
+def test_repeat_check_keeps_the_key_answer(chat):
+    chat.handle("can I take CS3103 next semester")
+    again, _ = chat.handle("can I take CS3103 next semester")
+    assert "No, CS3103 Machine Learning can't go in Semester 4" in again

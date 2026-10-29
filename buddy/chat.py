@@ -195,6 +195,13 @@ def extract_fact(message, skills):
     return None
 
 
+def repeat_reply(reply):
+    """The same handler gave the same answer again: say so, keep it short, and point to more detail."""
+    first = reply.splitlines()[0].rstrip(":")
+    return (f"Nothing has changed since you asked a moment ago, so in short: {first}\n"
+            f"For more detail, ask \"why <code>?\", name a semester, or try a what-if CPI.")
+
+
 def best_route_note(entry):
     """'not possible; best route Sem 7 at SPI 8.62' from a not-possible entry's alternatives."""
     for alt in entry["alternatives"]:
@@ -233,6 +240,7 @@ class Chat:
         self.last_follow_up = None      # text of the follow-up shown last turn (never repeat it right away)
         self.prev_follow_up = None
         self.off_topic_streak = 0       # consecutive off-topic refusals
+        self.last_reply = None          # never send the identical reply twice in a row
         db.save_plan(conn, self.plan)
 
     # --- greeting ---------------------------------------------------------
@@ -363,6 +371,9 @@ class Chat:
             handler = getattr(self, f"on_{intent['intent']}")
             reply, event = handler(intent, message)
         self.off_topic_streak = self.off_topic_streak + 1 if intent["intent"] == "off_topic" else 0
+        if reply == self.last_reply and intent["intent"] != "quit":
+            reply = repeat_reply(reply)
+        self.last_reply = reply
         db.add_turn(self.conn, self.sid, self.session, "buddy", reply, intent["intent"])
         if event:
             db.add_summary_event(self.conn, self.sid, event)
