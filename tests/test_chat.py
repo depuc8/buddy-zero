@@ -936,3 +936,18 @@ def test_repeat_check_keeps_the_key_answer(chat):
     chat.handle("can I take CS3103 next semester")
     again, _ = chat.handle("can I take CS3103 next semester")
     assert "No, CS3103 Machine Learning can't go in Semester 4" in again
+
+
+def test_prompt_colours_only_on_a_terminal(monkeypatch):
+    from buddy.render import BUDDY_COLOUR, YOU_COLOUR, paint
+
+    class Terminal:
+        def isatty(self):
+            return True
+    monkeypatch.delenv("NO_COLOR", raising=False)
+    assert YOU_COLOUR == "\033[38;2;206;226;145m"                  # #CEE291
+    assert paint("you> ", YOU_COLOUR, Terminal()) == "\033[38;2;206;226;145myou> \033[0m"
+    assert paint("buddy> ", BUDDY_COLOUR, Terminal()) == "\033[32mbuddy> \033[0m"
+    assert paint("you> ", YOU_COLOUR, Recorder(tty=False)) == "you> "      # pipes, tests, logs
+    monkeypatch.setenv("NO_COLOR", "1")
+    assert paint("you> ", YOU_COLOUR, Terminal()) == "you> "

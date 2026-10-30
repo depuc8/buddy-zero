@@ -20,6 +20,8 @@ LOGO = r"""
     learning buddy · IIT Patna
 """[1:]     # [1:] drops the newline after the opening quotes
 GREEN, RESET = "\033[32m", "\033[0m"
+BUDDY_COLOUR = GREEN                    # the "buddy>" prompt
+YOU_COLOUR = "\033[38;2;206;226;145m"   # the "you>" prompt: #CEE291 as a 24-bit terminal colour
 
 WRAP_WIDTH = 80      # chat replies are wrapped to min(terminal width, WRAP_WIDTH) columns
 LIST_ITEM_RE = re.compile(r"^(\s*(?:\d+\.|-|\+|\?|✔|✘|⚠)\s+)")    # "  1. ", "  - ", "  ✔ " ...
@@ -35,7 +37,17 @@ def startup_logo(no_logo, stream=None):
     stream = stream or sys.stdout         # looked up now, not at import (tests swap sys.stdout)
     if no_logo or not stream.isatty():
         return ""
-    return LOGO if os.environ.get("NO_COLOR") else f"{GREEN}{LOGO}{RESET}"
+    return paint(LOGO, GREEN, stream)
+
+
+def colour_on(stream=None):
+    """Colour only on a real terminal, and never when NO_COLOR is set (https://no-color.org)."""
+    stream = stream or sys.stdout
+    return stream.isatty() and not os.environ.get("NO_COLOR")
+
+
+def paint(text, colour, stream=None):
+    return f"{colour}{text}{RESET}" if colour_on(stream) else text
 
 
 def wrap_width():

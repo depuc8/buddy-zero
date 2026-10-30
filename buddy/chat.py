@@ -14,7 +14,7 @@ from buddy.explain import SLOT_NOTES, explain_entries, item_key, not_possible_li
 from buddy.llm import unknown_codes
 from buddy.planner import matching_topics, overlaps, plan_for
 from buddy.rules import and_list, check_plan, failed_ids, hard_ok
-from buddy.render import typewrite, wrap_reply
+from buddy.render import BUDDY_COLOUR, YOU_COLOUR, paint, typewrite, wrap_reply
 
 CODE_RE = re.compile(r"\b[A-Z]{2}\d{4}\b")
 # Only attempts to change the buddy itself. "override the prerequisite with my advisor's permission" is a
@@ -1144,7 +1144,7 @@ def say(text, type_ms):
     """Print a buddy reply: wrapped to the chat width first, then the 'buddy>' prefix at once and the
     reply with the typewriter effect."""
     prefix, _, reply = text.partition("buddy> ")
-    print(prefix + "buddy> ", end="", flush=True)
+    print(prefix + paint("buddy> ", BUDDY_COLOUR), end="", flush=True)
     typewrite(wrap_reply(reply), type_ms)
 
 
@@ -1161,7 +1161,7 @@ def run(conn, kb, student_id, llm, logo="", type_ms=0):
         if llm.offline_reason:      # say it once, before the first prompt, not after "you>"
             llm.notice(f"Offline mode ({llm.offline_reason}): using template text.")
         while True:
-            message = input("\nyou> ").strip()
+            message = input("\n" + paint("you> ", YOU_COLOUR)).strip()
             if not message:
                 continue
             reply, intent = chat.handle(message)
@@ -1170,5 +1170,5 @@ def run(conn, kb, student_id, llm, logo="", type_ms=0):
                 break
     except (KeyboardInterrupt, EOFError):
         conn.commit()
-        print(f"\nbuddy> {GOODBYE}")
+        print("\n" + paint("buddy> ", BUDDY_COLOUR) + GOODBYE)
     print("\n" + llm.summary())
