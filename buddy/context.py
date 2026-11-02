@@ -131,8 +131,11 @@ def build_context(purpose, **data):
 
     if purpose == "self_report":
         # extraction only: the message and the allowed values; no profile, grades or plan are sent
-        schema = {"kind": "skill|test_score|preference|hours|goal", "skill": "<one of skills, or null>",
+        schema = {"kind": "skill|test_score|preference|hours|goal|external_course",
+                  "skill": "<one of skills, or null>",
                   "value": "<short text; for test_score the percent, for hours a number>",
+                  "provider": "<for external_course: e.g. Coursera, NPTEL; else null>",
+                  "grade": "<for external_course: the grade or score they got, or null>",
                   "quote": "<the student's exact words>"}
         system = (PERSONA + " Extract ONE fact the student states about themselves. Use only what they said. "
                   f"Allowed skills: {compact(data['skills'])}. Reply with ONLY this JSON: {compact(schema)}")

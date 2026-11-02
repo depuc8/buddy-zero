@@ -61,9 +61,15 @@ GOAL_RE = re.compile(r"\bmy (career )?goal\b|\bwhat do i want to (be|do)\b", re.
 SELF_REPORT_RE = re.compile(
     r"\b(i'?m|i am) (really |very |quite |pretty |super )?(good|great|strong|solid|confident|comfortable|bad|weak)\b"
     r"|\bi (scored|got) \d|\bi prefer\b|\bi (don'?t|do not) (want|like)\b|\bi (have|can spend|can give) (about )?\d+"
-    r"|\bmy (new )?goal is\b|\bi want to become\b|\bi now want\b", re.IGNORECASE)
+    r"|\bmy (new )?goal is\b|\bi want to become\b|\bi now want\b"
+    r"|\bi (took|did|completed|finished|passed)\b.*\bcourse\b", re.IGNORECASE)
 GRADE_CLAIM_RE = re.compile(r"\b(got|scored|have|had)\s+(an?\s+)?(AA|AB|BB|BC|CC|CD|DD)\b")
-REPORT_KINDS = ("skill", "test_score", "preference", "hours", "goal")
+REPORT_KINDS = ("skill", "test_score", "preference", "hours", "goal", "external_course")
+PROVIDER_RE = re.compile(r"\b(coursera|udemy|edx|nptel|swayam|khan academy|mit ocw|opencourseware|udacity|"
+                         r"datacamp|mooc|online course)\b", re.IGNORECASE)
+CAPABLE_RE = re.compile(r"\bam i (really )?(capable|able|good enough|cut out)\b|\bcan i (really )?(become|be|make it)"
+                        r"\b.*\b(engineer|scientist|developer|researcher|career|it)\b|\bdo i have what it takes\b"
+                        r"|\bis (it|this) realistic\b", re.IGNORECASE)
 RECALL_PREV_RE = re.compile(r"\blast time\b|\blast session\b|\bprevious (session|chat|time)\b"
                             r"|\bwhat (did|have) we (talk|chat|discuss)\w*( about)?\b", re.IGNORECASE)
 RECALL_NOW_RE = re.compile(r"\bfirst (thing|question|message)\b.*\b(ask|asked|said|say)\b"
@@ -94,7 +100,7 @@ def fallback_intent(message):
               "recall_session" if RECALL_NOW_RE.search(m) else
               "recall_previous" if RECALL_PREV_RE.search(m) else
               "self_report" if (SELF_REPORT_RE.search(m) and not codes) or GRADE_CLAIM_RE.search(message) else
-              "gap_summary" if GAP_RE.search(m) else
+              "gap_summary" if GAP_RE.search(m) or CAPABLE_RE.search(m) else
               "topic_search" if TOPIC_SEARCH_RE.search(m) and not codes else
               "resume" if RESUME_RE.search(m) else
               "what_if_cpi" if cpi and WHAT_IF_RE.search(m) else
@@ -161,6 +167,7 @@ def check_advice(text):
 
 def describe_fact(fact):
     return {"skill": f"your claim about {fact['skill']}",
+            "external_course": f"your {fact['skill']} course on {fact.get('provider')}",
             "test_score": f"your {fact['value']}% {fact['skill']} score",
             "hours": f"{fact['value']} hours a week for self-study",
             "preference": f"your preference \"{fact['value']}\"",
@@ -168,6 +175,9 @@ def describe_fact(fact):
 
 
 def trust_label(fact):
+    if fact["kind"] == "external_course":
+        has_pct = re.search(r"\d+(?:\.\d+)?\s*%", fact.get("grade") or "")
+        return "unverified, stored as tested" if has_pct else "unverified, trust low"
     if fact["kind"] == "test_score":
         return "self-reported score: stored as tested, marked unverified"
     return "self-declared, trust low"
@@ -181,6 +191,12 @@ def extract_fact(message, skills):
         skill = next((s for s in skills if s.split()[0] in low and len(s.split()[0]) > 4), None)
     pct = re.search(r"(\d+(?:\.\d+)?)\s*%", message)
     hours = re.search(r"(\d+)\s*(?:hours?|hrs?|h)\b", low)
+    provider = PROVIDER_RE.search(message)
+    if provider and re.search(r"\bcourse\b", low):
+        grade = re.search(r"\b(?:got|scored|earned|with)\s+(?:an?\s+)?([A-F][+-]?|\d+(?:\.\d+)?\s*%)(?![\w%])", message)
+        return {"kind": "external_course", "skill": skill, "value": message.strip(), "quote": message,
+                "provider": provider.group(1).title() if provider.group(1).islower() else provider.group(1),
+                "grade": grade.group(1) if grade else None}
     if pct and re.search(r"\b(scored|got|quiz|test)\b", low):
         return {"kind": "test_score", "skill": skill, "value": pct.group(1), "quote": message}
     if hours:
@@ -218,6 +234,29 @@ def join_recalls(phrases):
     """['we looked at X', 'we went over Y', 'you asked about Z'] -> 'we looked at X, went over Y and you asked about Z'."""
     out = [phrases[0]] + [p[3:] if p.startswith("we ") and phrases[0].startswith("we ") else p for p in phrases[1:]]
     return out[0] if len(out) == 1 else ", ".join(out[:-1]) + " and " + out[-1]
+
+
+def clarify(message, skills):
+    """A clarifying question built from what the student did say (the skill, number or kind spotted)."""
+    low = message.lower()
+    skill = next((s for s in skills if s in low), None) or \
+        next((s for s in skills if s.split()[0] in low and len(s.split()[0]) > 4), None)
+    pct = re.search(r"(\d+(?:\.\d+)?)\s*%", message)
+    provider = PROVIDER_RE.search(message)
+    if provider and not skill:
+        return (f"Which skill was your {provider.group(1)} course on? I track {and_list(skills)}. "
+                f"For example: \"I took a {skills[0]} course on {provider.group(1)}\".")
+    if pct and not skill:
+        return (f"I saw a score of {pct.group(1)}%, but not which skill it was for. I track {and_list(skills)}. "
+                f"For example: \"I scored {pct.group(1)}% on a {skills[1]} quiz\".")
+    if re.search(r"\bhours?\b", low):
+        return "How many hours a week do you have? For example: \"I have 6 hours a week\"."
+    if skill:
+        return (f"I saw {skill}, but not what to record. Did you mean a claim (\"I'm good at {skill}\"), "
+                f"a score (\"I scored 70% on a {skill} quiz\") or a course (\"I took a {skill} course on "
+                f"Coursera\")?")
+    return (f"I can only record skills I track: {and_list(skills)}. Which one did you mean? "
+            f"Or tell me a preference (\"I prefer hands-on courses\") or your free hours.")
 
 
 def short_option(alt):
@@ -398,6 +437,9 @@ class Chat:
             return intent
         if RECALL_PREV_RE.search(message) and not RESUME_RE.search(message):
             intent["intent"] = "recall_previous"     # code wins: memory is read from the stored summary
+            return intent
+        if CAPABLE_RE.search(message):       # "can I become an ML engineer?": the gap summary, opened honestly
+            intent["intent"] = "gap_summary"
             return intent
         if GAP_RE.search(message):           # code wins: gaps come from profile.py, not from the LLM
             intent["intent"] = "gap_summary"
@@ -762,7 +804,7 @@ class Chat:
     # --- learning from chat: the LLM extracts, code decides ------------------
 
     def on_self_report(self, intent, message):
-        if GRADE_CLAIM_RE.search(message):
+        if GRADE_CLAIM_RE.search(message) and not PROVIDER_RE.search(message):
             return ("I can't change grades from chat: grades come from your grade card. If a grade is wrong, "
                     "it has to be corrected in the official record (then `reset` reloads it)."), None
         skills = list(self.kb["policy"]["skill_keywords"])      # the only skills a fact may name
@@ -770,9 +812,7 @@ class Chat:
                            want_json=True)
         fact = self.valid_fact(raw, skills) if raw is not None else self.valid_fact(extract_fact(message, skills), skills)
         if fact is None:
-            return ("I want to get that right before I save it. Could you say it more specifically, e.g. "
-                    "\"I scored 70% on a probability quiz\", \"I prefer hands-on courses\" or "
-                    "\"I have 8 hours a week\"?"), None
+            return clarify(message, skills), None
         before = self.plan
         self.store_fact(fact, message)
         self.student = db.load_student(self.conn, self.sid)
@@ -790,8 +830,12 @@ class Chat:
             return None
         if not value or len(value) > 200:
             return None
-        if kind in ("skill", "test_score") and skill is None:
+        if kind in ("skill", "test_score", "external_course") and skill is None:
             return None
+        if kind == "external_course":
+            provider = str(raw.get("provider") or "an online course").strip()[:60]
+            grade = str(raw.get("grade") or "").strip()[:20] or None
+            return {"kind": kind, "skill": skill, "value": value, "provider": provider, "grade": grade}
         if kind == "test_score":
             pct = re.search(r"(\d+(?:\.\d+)?)", value)
             if not pct or not 0 <= float(pct.group(1)) <= 100:
@@ -816,17 +860,48 @@ class Chat:
         elif kind == "hours":
             db.add_learned_fact(self.conn, self.kb, self.sid, "preference", "hours",
                                 f"about {value} hours a week free for self-study", "self_declared", quote)
+        elif kind == "external_course":
+            pct = re.search(r"(\d+(?:\.\d+)?)\s*%", fact["grade"] or "")
+            # a percent score is the only checkable kind of result: stored as tested, still marked unverified
+            source = "tested" if pct else "self_declared"
+            result = f", {fact['grade']}" if fact["grade"] else ""
+            db.add_learned_fact(self.conn, self.kb, self.sid, "skill", skill,
+                                f"external course ({fact['provider']}){result}"
+                                + (f": self-reported score {pct.group(1)}%" if pct else ""),
+                                source, quote, verified=False)
         elif kind == "preference":
             db.add_learned_fact(self.conn, self.kb, self.sid, "preference", None, value, "self_declared", quote)
         else:
             db.add_learned_fact(self.conn, self.kb, self.sid, "goal", "goal", value, "self_declared", quote)
+
+    def what_would_change(self, skill):
+        """From the trust ranks: which kind of evidence could change this skill's level."""
+        rank = self.kb["policy"]["trust_rank"]
+        tested = self.kb["profile"]["trust_policy"]["tested"]["trust"]
+        need = self.kb["policy"]["skill_levels"]["tested"]["gap_below_percent"]
+        if rank[tested] > rank[skill["trust"]]:
+            return (f"What would change that: a tested score, e.g. {need}% or more on a {skill['skill']} "
+                    f"diagnostic quiz.")
+        return (f"What would change that: a tested score (e.g. {need}% or more on a {skill['skill']} quiz) counts "
+                f"for more than a claim, but your {skill['decided_by']} record has the highest trust, so the gap "
+                f"only closes with new {skill['decided_by']} evidence.")
 
     def what_changed(self, fact, before):
         """Code compares the profile and plan before and after, and says why (or why not)."""
         after = self.plan
         trust = trust_label(fact)
         lines = [f"Saved {describe_fact(fact)} ({trust}). I keep the history; nothing older is overwritten."]
-        if fact["skill"]:
+        if fact["kind"] == "external_course":
+            lines = [f"Nice work taking a {fact['skill']} course on {fact['provider']}"
+                     + (f" and getting {fact['grade']}" if fact["grade"] else "") + "! I've saved it as "
+                     f"self-reported ({trust})."]
+            new = next(s for s in after["diagnosis"]["skills"] if s["skill"] == fact["skill"])
+            if new["decided_by"] in ("graded", "tested") and new["level"] != "strength":
+                proof = next((e["value"] for e in new["evidence"] if e["source"] == new["decided_by"]), "")
+                lines.append(f"It doesn't outweigh your {new['decided_by']} record ({proof}) because I can't "
+                             f"verify it, so {fact['skill']} stays {new['level']}.")
+                lines.append(self.what_would_change(new))
+        elif fact["skill"]:
             old = next((s for s in before["diagnosis"]["skills"] if s["skill"] == fact["skill"]), None)
             new = next(s for s in after["diagnosis"]["skills"] if s["skill"] == fact["skill"])
             if old and old["level"] == new["level"]:
@@ -959,6 +1034,24 @@ class Chat:
 
     # --- gaps ---------------------------------------------------------------
 
+    def capability_sentence(self):
+        """One direct, honest, encouraging sentence from the profile and the plan (code, not the LLM)."""
+        d = self.plan["diagnosis"]
+        targeted = {r.split(":", 1)[1] for i in self.plan["items"] for r in i["reasons"]
+                    if r.split(":", 1)[0] in ("CLOSES_GAP", "HELPS_WITH_GAP", "REVISES")}
+        untargeted = [g for g in d["gaps"] if g not in targeted]
+        goal = d["goal"][0].lower() + d["goal"][1:]
+        strong = f"your {and_list(d['strengths'])} {'is' if len(d['strengths']) == 1 else 'are'} strong"
+        if not d["gaps"]:
+            return f"Yes: {strong if d['strengths'] else 'nothing in your records holds you back'}, and you have no gaps."
+        gaps = f"your gaps ({and_list(d['gaps'])}) are things you can work on"
+        if d["strengths"] and not untargeted:
+            return f"Yes, realistically: {strong}, {gaps}, and your plan already targets them. (Goal: {goal}.)"
+        if not untargeted:
+            return f"It's realistic with work: {gaps}, and your plan already targets them. (Goal: {goal}.)"
+        return (f"It's possible, but it will take work: {gaps}; {and_list(untargeted)} "
+                f"{'is' if len(untargeted) == 1 else 'are'} not targeted by your plan yet. (Goal: {goal}.)")
+
     def on_gap_summary(self, intent, message):
         """Code lists gaps, strengths and unverified skills from profile.py; the LLM may add 2 lines of advice."""
         d = self.plan["diagnosis"]
@@ -966,7 +1059,8 @@ class Chat:
         def proof(s):
             e = next((e for e in s["evidence"] if e["source"] == s["decided_by"]), None)
             return f"{e['value']}, {s['decided_by']}" if e else s["decided_by"]
-        lines = ["From your records:"]
+        lines = [self.capability_sentence()] if CAPABLE_RE.search(message) else []
+        lines += ["From your records:"]
         lines += [f"  - Gap: {s['skill']} ({proof(s)})" for s in d["skills"] if s["level"] == "gap"]
         lines += [f"  + Strength: {s['skill']} ({proof(s)})" for s in d["skills"] if s["level"] == "strength"]
         lines += [f"  ? Unverified: {s['skill']} (only your own word so far)" for s in d["skills"]
@@ -978,7 +1072,7 @@ class Chat:
         summary = {"gaps": d["gaps"], "strengths": d["strengths"], "unverified": d["unverified"], "goal": d["goal"]}
         advice = self.llm.ask("gap_advice", build_context("gap_advice", summary=summary), validate=check_advice)
         if advice:
-            lines += ["General advice: " + " ".join(advice.strip().splitlines())]
+            lines += ["General advice: " + " ".join(ln.strip() for ln in advice.splitlines() if ln.strip())]
         return "\n".join(lines), self.event("plan", "asked about their gaps", "we went through your gaps")
 
     # --- course questions ---------------------------------------------------

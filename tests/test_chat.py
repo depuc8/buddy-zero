@@ -760,7 +760,7 @@ def test_malformed_extraction_stores_nothing(conn, kb, tmp_path, monkeypatch):
                           {"intent": json.dumps({"intent": "self_report"}),
                            "side_question": json.dumps({"kind": "skill", "skill": "astrology", "value": "great"})})
     reply, _ = chat.handle("I'm really good at reading the stars")
-    assert learned(conn) == [] and reply.startswith("I want to get that right before I save it.")
+    assert learned(conn) == [] and reply.startswith("I can only record skills I track: linear algebra")
 
 
 @pytest.mark.parametrize("bad", [{"kind": "grade", "skill": None, "value": "AA"},
@@ -951,3 +951,62 @@ def test_prompt_colours_only_on_a_terminal(monkeypatch):
     assert paint("you> ", YOU_COLOUR, Recorder(tty=False)) == "you> "      # pipes, tests, logs
     monkeypatch.setenv("NO_COLOR", "1")
     assert paint("you> ", YOU_COLOUR, Terminal()) == "you> "
+
+
+# --- capability, external courses, tailored clarification ----------------------------
+
+@pytest.mark.parametrize("message", ["am I capable of becoming an ML engineer?", "can I become an ML engineer?"])
+def test_capability_question_opens_with_an_honest_sentence(chat, message):
+    reply, intent = chat.handle(message)
+    lines = reply.splitlines()
+    assert intent == "gap_summary"
+    assert lines[0].startswith("Yes, realistically: your python and programming fundamentals and data structures "
+                               "are strong, your gaps (linear algebra and probability and statistics) are things "
+                               "you can work on, and your plan already targets them.")
+    assert lines[1] == "From your records:"
+
+
+def test_plain_gap_question_has_no_capability_opener(chat):
+    assert chat.handle("what are my gaps")[0].startswith("From your records:")
+
+
+def test_general_advice_is_joined_with_single_spaces(conn, kb, tmp_path, monkeypatch):
+    chat, _ = online_chat(conn, kb, tmp_path, monkeypatch,
+                          {"intent": json.dumps({"intent": "gap_summary"}),
+                           "side_question": "Practise daily.   \n   Review mistakes.  "})
+    assert chat.handle("what am I lacking?")[0].splitlines()[-1] == "General advice: Practise daily. Review mistakes."
+
+
+def test_external_course_is_stored_and_the_gap_stays(chat, conn):
+    reply, intent = chat.handle("I took a Coursera linear algebra course and got an A")
+    assert intent == "self_report"
+    [fact] = learned(conn)
+    assert (fact["kind"], fact["subject"], fact["source"], fact["trust"], fact["verified"]) == \
+        ("skill", "linear algebra", "self_declared", "low", 0)
+    assert fact["value"] == "external course (Coursera), A"
+    assert "linear algebra" in chat.plan["diagnosis"]["gaps"]
+    assert reply.startswith("Nice work taking a linear algebra course on Coursera and getting A!")
+    assert "doesn't outweigh your graded record (MA1101 grade CD (5/10)) because I can't verify it" in reply
+    assert "What would change that: a tested score" in reply
+    assert "This doesn't change your plan." in reply
+
+
+def test_external_course_with_a_percent_is_stored_as_tested_but_unverified(conn, kb, tmp_path, monkeypatch):
+    chat, _ = online_chat(conn, kb, tmp_path, monkeypatch,
+                          {"intent": json.dumps({"intent": "self_report"}),
+                           "side_question": json.dumps({"kind": "external_course", "skill": "python",
+                                                        "value": "NPTEL python", "provider": "NPTEL",
+                                                        "grade": "92%"})})
+    chat.handle("I did the NPTEL python course and scored 92%")
+    [fact] = learned(conn)
+    assert (fact["source"], fact["verified"]) == ("tested", 0) and "self-reported score 92%" in fact["value"]
+
+
+@pytest.mark.parametrize("message, expected", [
+    ("I scored 85% on a quiz", "I saw a score of 85%, but not which skill it was for."),
+    ("I took a course on Coursera", "Which skill was your Coursera course on?"),
+    ("I'm good at astrology", "I can only record skills I track:"),
+])
+def test_clarifying_question_is_tailored(chat, conn, message, expected):
+    reply, _ = chat.handle(message)
+    assert reply.startswith(expected) and learned(conn) == []
