@@ -1010,3 +1010,51 @@ def test_external_course_with_a_percent_is_stored_as_tested_but_unverified(conn,
 def test_clarifying_question_is_tailored(chat, conn, message, expected):
     reply, _ = chat.handle(message)
     assert reply.startswith(expected) and learned(conn) == []
+
+
+# --- plan scope ------------------------------------------------------------------
+
+def test_detailed_plan_for_semester_4(chat):
+    reply, intent = chat.handle("detailed plan for semester 4")
+    assert intent == "show_plan"
+    assert "ME2204 Mechanical Measurements and Instrumentation (core, 4 credits)" in reply
+    assert "CS2207 Introduction to Data Science (IDE-I, 3 credits)" in reply
+    assert "vector spaces and linear transformations" in reply and "maximum likelihood" in reply
+    assert "source: ME p.2, ME p.43" in reply and "21.0 credits in total" in reply
+    assert "Semester 5" not in reply
+    assert "✘ CS3103 Machine Learning (your request): not offered this semester" in reply
+
+
+def test_only_for_semester_4_narrows_the_previous_plan_request(chat):
+    full, _ = chat.handle("show my plan")
+    reply, intent = chat.handle("only for semester 4")
+    assert intent == "show_plan" and reply != full
+    assert reply.startswith("Semester 4 (Spring, next):") and "Semester 5" not in reply
+    assert "Nothing has changed" not in reply
+
+
+def test_focus_question_for_a_semester_gets_the_semester_view(chat):
+    reply, intent = chat.handle("what courses should I focus on in semester 4?")
+    assert intent == "show_plan" and reply.startswith("Semester 4 (Spring, next):")
+
+
+def test_more_detail_follow_up_gives_the_full_detailed_plan(chat):
+    chat.handle("show my plan")
+    reply, _ = chat.handle("more detail")
+    assert "Semester 7 (Autumn)" in reply and "why:" in reply and "Nothing has changed" not in reply
+
+
+def test_same_scope_asked_again_is_the_only_repeat(chat):
+    chat.handle("only for semester 4")
+    assert chat.handle("only for semester 4")[0].startswith("Nothing has changed since you asked")
+
+
+@pytest.mark.parametrize("message, sem", [("4th sem", 4), ("plan for sem 5", 5), ("semester 7 courses", 7),
+                                          ("next semester plan", 4), ("plan for semester 9", None)])
+def test_semester_scope_parsing(chat, message, sem):
+    assert chat.plan_scope(message)[0] == sem
+
+
+def test_detail_words_are_parsed(chat):
+    assert chat.plan_scope("explain my plan in detail") == (None, True)
+    assert chat.plan_scope("show my plan") == (None, False)

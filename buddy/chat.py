@@ -55,6 +55,11 @@ ON_TOPIC_RE = re.compile(r"\b(minors?|ides?|electives?|cpi|spi|credits?|prerequi
 MINOR_NOT_MODELLED = "The full AI&DS minor also includes CS2202, which isn't modelled in my knowledge base."
 CPI_WORD_RE = re.compile(r"\b(cpi|cgpa|spi|sgpa|my grades?|target)\b", re.IGNORECASE)
 WHAT_IF_RE = re.compile(r"\bwhat if\b|\bsuppose\b|\bif my (cpi|cgpa) (were|was|is)\b", re.IGNORECASE)
+ORDINAL_SEM_RE = re.compile(r"\b(\d)(?:st|nd|rd|th)\s+sem(?:ester)?\b", re.IGNORECASE)     # "4th sem"
+DETAIL_RE = re.compile(r"\b(detailed|in detail|more detail|full|explain|details)\b", re.IGNORECASE)
+PLAN_WORD_RE = re.compile(r"\b(plan|schedule|timetable|courses?|subjects?)\b", re.IGNORECASE)
+NARROW_RE = re.compile(r"^\s*(only|just)\b|^\s*(and |what about )?(sem(ester)?\s*\d|\d(st|nd|rd|th) sem)"
+                       r"|\bmore detail|\bin detail\b", re.IGNORECASE)
 SEM_RE = re.compile(r"\b(?:by |at |end of |in )*(?:the )?(?:end of )?sem(?:ester)?\s*(\d)\b", re.IGNORECASE)
 NUMBER_RE = re.compile(r"(?<![\w.])(-?\d+(?:\.\d+)?|nan|inf)(?![\w.])", re.IGNORECASE)
 GOAL_RE = re.compile(r"\bmy (career )?goal\b|\bwhat do i want to (be|do)\b", re.IGNORECASE)
@@ -143,6 +148,12 @@ def short_title(title, limit=SHORT_TITLE_MAX):
     while words and words[-1].lower() in ("and", "for", "of", "the", "in", "to", "with"):
         words.pop()                     # never end on a dangling small word
     return " ".join(words) + "…"
+
+
+# Short words for a not-possible entry inside a one-semester view (the full refusal is one question away).
+BLOCK_REASONS = {"KB_NOT_OFFERED": "not offered this semester", "R4_OVERLOAD": "overload rules (R4) not met",
+                 "KB_UNAVAILABLE": "not open to Mechanical students", "KB_UNKNOWN": "not in my knowledge base",
+                 "R1_PREREQ": "prerequisite not met", "R2_IDE_SLOTS": "no matching IDE slot"}
 
 
 def topic_of(message):
@@ -280,6 +291,7 @@ class Chat:
         self.prev_follow_up = None
         self.off_topic_streak = 0       # consecutive off-topic refusals
         self.last_reply = None          # never send the identical reply twice in a row
+        self.last_plan_scope = None     # (semester, detailed) of the last plan answer, for "only sem 4" follow-ups
         db.save_plan(conn, self.plan)
 
     # --- greeting ---------------------------------------------------------
@@ -448,6 +460,13 @@ class Chat:
                 and not ELIGIBILITY_RE.search(message):
             intent["intent"] = "cpi"            # code wins: the student's own numbers come from the profile
             return intent
+        sem, detailed = self.plan_scope(message, intent)
+        narrowing = NARROW_RE.search(message) and (sem or detailed) and self.last_plan_scope is not None
+        if narrowing or (PLAN_WORD_RE.search(message) and (sem or detailed)
+                         and not CODE_RE.search(message.upper()) and not DROP_RE.search(message)
+                         and not ELIGIBILITY_RE.search(message)):
+            intent.update(intent="show_plan", semester=sem, detailed=detailed, narrowing=bool(narrowing))
+            return intent
         if GOAL_RE.search(message):
             intent["intent"] = "goal"
             return intent
@@ -485,8 +504,73 @@ class Chat:
 
     # --- handlers (code decides; the LLM only phrases) ----------------------
 
+    def plan_scope(self, message, intent=None):
+        """(semester or None, detailed) from the words, falling back to the intent JSON's semester."""
+        planning = self.student["planning_for_semesters"]
+        found = ORDINAL_SEM_RE.search(message) or SEM_RE.search(message)
+        sem = int(found.group(1)) if found else None
+        if sem is None and re.search(r"\bnext sem(ester)?\b", message, re.IGNORECASE):
+            sem = planning[0]
+        if sem is None and intent and intent.get("semester") in planning:
+            sem = intent["semester"]
+        if sem is not None and sem not in planning:
+            sem = None
+        return sem, bool(DETAIL_RE.search(message))
+
     def on_show_plan(self, intent, message):
+        """Short summary, full detailed plan, or one semester in detail, depending on the scope."""
+        sem, detailed = intent.get("semester"), intent.get("detailed", False)
+        if intent.get("narrowing") and self.last_plan_scope:      # "only for semester 4" refines the last ask
+            sem = sem or self.last_plan_scope[0]
+            detailed = detailed or self.last_plan_scope[1]
+        if "detailed" not in intent:                              # plain "show my plan" from the LLM or fallback
+            sem, detailed = self.plan_scope(message)
+        self.last_plan_scope = (sem, detailed)
+        planning = self.student["planning_for_semesters"]
+        if sem is not None:
+            text = "\n".join(self.semester_detail(sem))
+            return text, self.event("plan", f"looked at the Sem {sem} plan in detail", f"we went through Semester {sem}")
+        if detailed:
+            lines = [self.plan_summary()]
+            for s in planning:
+                lines += self.semester_detail(s)
+            return "\n".join(lines), self.event("plan", "looked at the full plan", "we went through your full plan")
         return self.plan_view(), self.event("plan", "looked at the plan", "we went through your plan")
+
+    def semester_detail(self, sem):
+        """One semester in full: credits, the template reasons, sources, self-study topics, not-possible items."""
+        planning = self.student["planning_for_semesters"]
+        items = [i for i in self.plan["items"] if i["semester"] == sem]
+        label = f"Semester {sem} ({'Autumn' if sem % 2 else 'Spring'}{', next' if sem == planning[0] else ''})"
+        lines = [f"{label}: {self.plan['credits'][str(sem)]} credits in total, including Mechanical core courses "
+                 f"not listed here"]
+        credit = [i for i in items if i["slot"] != "self-study"]
+        if not credit:
+            lines.append("  - only core courses this semester: no IDE slot or overload to choose")
+        for i in credit:
+            lines.append(f"  - {i['code']} {i['title']} ({i['slot']}, {i['credits']:g} credits)")
+            lines.append(f"      why: {template_why(i, self.kb, self.student)}")
+            lines.append(f"      source: {', '.join(i['sources'])}")
+        study = [i for i in items if i["slot"] == "self-study"]
+        if study:
+            hours = sum(int(r.split(":")[1]) for i in study for r in i["reasons"] if r.startswith("HOURS:"))
+            lines.append(f"  - Self-study (no credit){f', {hours} h/week in total' if hours else ''}:")
+            for i in study:
+                skill = i["reasons"][0].split(":", 1)[1]
+                each = next((r.split(":")[1] for r in i["reasons"] if r.startswith("HOURS:")), None)
+                lines.append(f"      {skill} ({i['code']} topics{f', about {each} h/week' if each else ''}): "
+                             + "; ".join(i["topics"]))
+        blocked = [n for n in self.plan["not_possible"] if n.get("semester") == sem or (
+            n.get("semester") is None and sem in self.kb["courses"][n["code"]]["offered_in"]["semesters"])]
+        if blocked:
+            lines.append(f"  Not possible in Semester {sem}:")
+            for n in blocked:
+                why = "; ".join(dict.fromkeys(BLOCK_REASONS.get(r, r) for r in n["reasons"]
+                                              if not r.startswith("WOULD_HELP")))
+                ask = f' Ask "can I take {n["code"]}?" for your options.' if n.get("alternatives") else ""
+                mine = " (your request)" if n.get("requested") else ""
+                lines.append(f"    ✘ {n['code']} {short_title(n.get('title', ''))}{mine}: {why}.{ask}")
+        return lines
 
     def on_show_semester(self, intent, message):
         sem = self.student["planning_for_semesters"][0]
