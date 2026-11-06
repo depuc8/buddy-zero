@@ -76,7 +76,8 @@ def main(argv=None):
     c.add_argument("--no-typing", action="store_true", help="print replies at once (no typewriter effect)")
     for cmd in (p, c):
         cmd.add_argument("--offline", action="store_true", help="do not call the LLM; use templates")
-        cmd.add_argument("--show-context", action="store_true", help="print exactly what is sent to the LLM")
+        cmd.add_argument("--show-context", nargs="?", const="readable", choices=["readable", "raw"],
+                         help="print what is sent to the LLM: readable (default) or raw JSON (--show-context=raw)")
     sub.add_parser("reset", help="restore the database to the seed state")
     args = parser.parse_args(argv)
     load_dotenv()          # LLM_MODEL / LLM_API_KEY / LLM_API_BASE from .env

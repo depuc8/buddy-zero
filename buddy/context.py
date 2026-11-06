@@ -8,9 +8,10 @@ Each purpose gets only what it needs, never the whole KB:
                   rolling summary, last 4 turns, the question
   course_question - ONE course: its syllabus topics, which of them match the student's gaps,
                   the self-study topics, where it is used later in the plan, the question
-Run with --show-context to print what was sent.
+Run with --show-context to print what was sent (readable), or --show-context=raw for the exact JSON.
 """
 import json
+import textwrap
 
 PERSONA = ("You are Buddy Zero, a friendly study buddy for one Mechanical Engineering student at IIT Patna. "
            "The plan and every rule check are decided by code, not by you. Never add, remove or move a course, "
@@ -154,3 +155,39 @@ def build_context(purpose, **data):
         return [{"role": "system", "content": system}, {"role": "user", "content": compact(data["summary"])}]
 
     raise ValueError(f"unknown purpose {purpose!r}")
+
+
+# --- --show-context ------------------------------------------------------------------
+
+SHOW_WIDTH = 100
+
+
+def approx_tokens(messages):
+    """Rough count for display only: about 4 characters per token."""
+    return round(sum(len(m["content"]) for m in messages) / 4)
+
+
+def readable_content(text):
+    """Pretty-print a JSON payload (with an optional <student_message> after it); wrap anything else."""
+    head, sep, tail = text.partition("\n<student_message>")
+    try:
+        body = json.dumps(json.loads(head), indent=2, ensure_ascii=False)
+    except json.JSONDecodeError:
+        body = "\n".join(textwrap.fill(p, SHOW_WIDTH) for p in head.split("\n"))
+    return body + (f"\n<student_message>{tail}" if sep else "")
+
+
+def format_context(purpose, messages, mode="readable"):
+    """What --show-context prints. 'raw' is the exact messages as JSON; 'readable' is for people."""
+    if mode == "raw":
+        return f"\n--- context sent for '{purpose}' (raw) ---\n{json.dumps(messages, indent=2, ensure_ascii=False)}\n---"
+    lines = [f"\n=== context for '{purpose}': {len(messages)} messages, ~{approx_tokens(messages):,} tokens "
+             f"(approx., 4 chars per token) ==="]
+    for m in messages:
+        lines.append(f"[{m['role']}]")
+        if m["role"] == "system":
+            lines.append(textwrap.fill(m["content"], SHOW_WIDTH))
+        else:
+            lines.append(readable_content(m["content"]))
+    lines.append("=" * 20)
+    return "\n".join(lines)

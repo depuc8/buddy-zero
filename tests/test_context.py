@@ -115,3 +115,48 @@ def test_chat_refusal_keeps_the_options_when_llm_drops_them(conn, kb, tmp_path, 
     chat = Chat(conn, kb, "S01", LLM(conn=conn, log_path=tmp_path / "calls.jsonl"))
     reply, _ = chat.handle("can I take CS3103 in sem 4")
     assert "Sorry, not this time." in reply and "9.82" in reply and "8.62" in reply
+
+
+# --- --show-context ------------------------------------------------------------------
+
+def test_readable_context_is_plain_text_and_pretty_json(plan):
+    from buddy.context import format_context
+    msgs = build_context("side_question", plan=plan, diag=plan["diagnosis"], question="what is backprop?",
+                         cpi="Your CPI is 7.42 after Semester 3 (66 credits).", turns=[])
+    out = format_context("side_question", msgs)
+    lines = out.splitlines()
+    assert lines[1].startswith("=== context for 'side_question': 2 messages, ~") and "tokens" in lines[1]
+    assert lines[2] == "[system]" and lines[3].startswith("You are Buddy Zero")
+    assert '\\"' not in out and "\\n" not in out                       # no escaped JSON strings
+    assert '\n  "goal": "Become an ML engineer' in out                   # user content pretty-printed
+    assert out.rstrip().endswith("====================")
+    assert max(len(ln) for ln in lines if not ln.startswith(("  ", "{", "}", "<"))) <= 100   # wrapped system text
+
+
+def test_raw_context_is_the_exact_json(kb):
+    from buddy.context import format_context
+    msgs = build_context("intent", kb=kb, message="hi", turns=[])
+    raw = format_context("intent", msgs, "raw")
+    assert raw.startswith("\n--- context sent for 'intent' (raw) ---")
+    assert json.loads(raw.split("---\n", 1)[1].rsplit("\n---", 1)[0]) == msgs
+
+
+def test_approx_tokens_is_chars_over_four():
+    from buddy.context import approx_tokens
+    assert approx_tokens([{"role": "user", "content": "x" * 400}]) == 100
+
+
+def test_llm_show_context_modes(tmp_path, capsys):
+    assert LLM(offline=True, show_context=True, log_path=tmp_path / "a.jsonl").show_context == "readable"
+    assert LLM(offline=True, show_context="raw", log_path=tmp_path / "b.jsonl").show_context == "raw"
+    assert LLM(offline=True, show_context=None, log_path=tmp_path / "c.jsonl").show_context is None
+    LLM(offline=True, show_context="readable", log_path=tmp_path / "d.jsonl").ask(
+        "intent", [{"role": "user", "content": '{"a": 1}'}])
+    assert "=== context for 'intent'" in capsys.readouterr().out
+
+
+def test_cli_rejects_an_unknown_show_context_mode(capsys):
+    from buddy.__main__ import main
+    with pytest.raises(SystemExit) as e:
+        main(["plan", "--show-context=bogus"])
+    assert e.value.code == 2 and "invalid choice" in capsys.readouterr().err

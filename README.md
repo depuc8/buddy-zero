@@ -35,7 +35,8 @@ Other commands and flags:
 |---|---|
 | `python -m buddy reset` | restore the database to the seed state (keeps the LLM cache) |
 | `--cpi 8.1` (plan) | what-if: plan as if the CPI were 8.1; overload unlocks. Not saved |
-| `--show-context` (plan, chat) | print exactly what is sent to the LLM for every call |
+| `--show-context` (plan, chat) | before every LLM call, print the purpose, an approximate token count, the system prompt as wrapped text and the user content pretty-printed |
+| `--show-context=raw` (plan, chat) | the same, but the exact messages as raw JSON |
 | `--offline` (plan, chat) | never call the LLM; template text only |
 | `--no-typing` (chat) | print replies at once; the typewriter effect is also off when output is not a terminal, and `BUDDY_TYPE_MS` sets its speed in ms per character (default 8, `0` = off) |
 | `--no-logo` (chat) | skip the start-up logo (it is also skipped when output is not a terminal; `NO_COLOR` turns colour off) |

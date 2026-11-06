@@ -21,6 +21,8 @@ from pathlib import Path
 import litellm
 from litellm import completion
 
+from buddy.context import format_context
+
 litellm.suppress_debug_info = True
 
 LOG_PATH = Path(__file__).resolve().parent.parent / "logs" / "llm_calls.jsonl"
@@ -63,12 +65,13 @@ def unknown_codes(text, allowed):
 
 
 class LLM:
-    def __init__(self, conn=None, offline=False, show_context=False, log_path=LOG_PATH):
+    def __init__(self, conn=None, offline=False, show_context=None, log_path=LOG_PATH):
+        """show_context: None (off), 'readable' or 'raw'; True means 'readable'."""
         self.model = os.environ.get("LLM_MODEL")
         self.api_key = os.environ.get("LLM_API_KEY")
         self.api_base = os.environ.get("LLM_API_BASE") or None
         self.conn = conn                  # SQLite connection for the cache (optional)
-        self.show_context = show_context
+        self.show_context = "readable" if show_context is True else show_context or None
         self.log_path = Path(log_path)
         self.sleep = time.sleep           # tests replace this to avoid waiting
         self.offline_reason = ("--offline flag" if offline else
@@ -82,7 +85,7 @@ class LLM:
     def ask(self, purpose, messages, want_json=False, validate=None):
         """Return the reply (str, or dict if want_json) or None = use your template."""
         if self.show_context:
-            print(f"\n--- context sent for '{purpose}' ---\n{json.dumps(messages, indent=2, ensure_ascii=False)}\n---")
+            print(format_context(purpose, messages, self.show_context))
         if self.offline_reason:
             self.stats["fallbacks"] += 1
             self.notice(f"Offline mode ({self.offline_reason}): using template text.")
