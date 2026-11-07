@@ -55,14 +55,17 @@ Approximate tokens and latency per call, from `logs/llm_calls.jsonl`, and the li
 
 | Call | Prompt | Completion | Observed latency | Timeout × attempts |
 |---|---|---|---|---|
-| `explain` (whole plan, one call) | ~1,700 | ~1,700 | 29-49 s | 60 s × 2 |
-| `intent` (each chat message) | ~600-750 | ~100-250 | 3-8 s | 20 s × 3 |
-| `side_question` | ~400-650 | ~200-300 | 6-11 s | 20 s × 3 |
-| `course_question` (one course's topics) | ~470 | ~800 | ~12 s | 20 s × 3 |
-| `topic_search` (only the KB matches code found) | not yet measured | | | 20 s × 3 |
-| `gap_advice` (≤ 2 lines, after code lists the gaps) | not yet measured | | | 20 s × 3 |
-| `self_report` (extract one fact; only the message + skill names) | not yet measured | | | 20 s × 3 |
+| `explain` (whole plan, one call) | ~1,700-1,850 | ~1,700-1,800 | 27-49 s | 60 s × 2 |
+| `intent` (each chat message) | ~800-1,150 | ~70-170 | 1.5-8 s | 20 s × 3 |
+| `side_question` | ~450-650 | ~150-300 | 6-11 s | 20 s × 3 |
+| `course_question` (one course's topics) | ~470 | ~450-800 | 8-12 s | 20 s × 3 |
+| `topic_search` (only the KB matches code found) | ~270 | ~260 | ~4 s | 20 s × 3 |
+| `self_report` (extract one fact; only the message + skill names) | ~260 | ~130 | ~2.5 s | 20 s × 3 |
+| `gap_advice` (≤ 2 lines, after code lists the gaps) | not measured (rate-limited; served from cache) | | | 20 s × 3 |
+| `eligibility` (rephrase the code's answer) | not measured (rate-limited; served from cache) | | | 20 s × 3 |
 
+Measured on 2026-11-06 with `openrouter/nvidia/nemotron-3-ultra-550b-a55b:free` (one full pass: `plan` plus a
+6-message chat; every call `ok`, no retries). A chat message costs one `intent` call plus at most one other call.
 Completion counts include the model's reasoning tokens. Cached repeats cost 0 tokens and no time. Retries back off
 2 s, 4 s (+ jitter) and print a "model is slow, retrying" line; after the last attempt the template text is used.
 
