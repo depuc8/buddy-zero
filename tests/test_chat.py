@@ -153,7 +153,7 @@ def test_side_answer_naming_courses_outside_the_plan_is_rejected(conn, kb, tmp_p
     monkeypatch.setattr(llm_module, "completion", fake)
     chat = Chat(conn, kb, "S01", LLM(conn=conn, log_path=tmp_path / "calls.jsonl"))
     reply, _ = chat.handle("what's backprop?")
-    assert "CS3103" not in reply and "reliable answer" in reply
+    assert "CS3103" not in reply and "needs the language model" in reply
 
 
 def test_fallback_greeting_and_wellbeing():
@@ -539,7 +539,8 @@ def test_side_answer_claiming_self_study_covers_it_is_rejected(conn, kb, tmp_pat
                           {"intent": json.dumps({"intent": "side_question"}),
                            "side_question": "Volume integrals sum over 3D regions; your self-study covers them."})
     reply, _ = chat.handle("what is a volume integral?")
-    assert "self-study covers" not in reply and "reliable answer" in reply
+    assert "self-study covers" not in reply
+    assert "MA1101, which you passed, covered multiple integrals." in reply       # code answer from the KB
 
 
 def test_topic_reply_claiming_a_skill_outside_the_kb_falls_back(conn, kb, tmp_path, monkeypatch):
@@ -1059,3 +1060,51 @@ def test_semester_scope_parsing(chat, message, sem):
 def test_detail_words_are_parsed(chat):
     assert chat.plan_scope("explain my plan in detail") == (None, True)
     assert chat.plan_scope("show my plan") == (None, False)
+
+
+# --- offline study questions ---------------------------------------------------------
+
+@pytest.mark.parametrize("message", ["how do I improve my python skills?", "any courses for programming?",
+                                     "I want to get better at coding", "how should I study maths", "learn ML"])
+def test_study_questions_are_never_off_topic(message):
+    assert fallback_intent(message)["intent"] != "off_topic"
+
+
+def test_offline_python_question_gets_the_code_answer(chat):
+    reply, intent = chat.handle("how do I improve my python skills?")
+    assert intent == "side_question"
+    assert reply.startswith("Python is already a strength for you (diagnostic quiz 80%")
+    assert "Courses in your plan that use it: CS2207 (Sem 4), CS4113 (Sem 7)." in reply
+    assert "A full explanation needs the language model" in reply and "reliable answer" not in reply
+
+
+def test_offline_programming_question_gets_the_code_answer(chat):
+    reply, _ = chat.handle("any courses for programming?")
+    assert reply.startswith("Programming fundamentals and data structures is already a strength for you "
+                            "(CS1101 grade AB (9/10), CS1201 grade BB (8/10))")
+    assert not reply.startswith(tuple(OFF_TOPIC_REPLIES))
+
+
+def test_offline_gap_question_mentions_the_self_study(chat):
+    reply, _ = chat.handle("how can I get better at linear algebra?")
+    assert reply.startswith("Linear algebra is one of your gaps (MA1101 grade CD (5/10)).")
+    assert "Your self-study revises it in Semester 4 (MA1101 topics)." in reply
+
+
+def test_one_retry_line_per_message_in_chat(conn, kb, tmp_path, monkeypatch, capsys):
+    import litellm
+    monkeypatch.setenv("LLM_MODEL", "openrouter/test/model:free")
+    monkeypatch.setenv("LLM_API_KEY", "sk-test")
+
+    def busy(**kwargs):
+        raise litellm.RateLimitError("429", llm_provider="openrouter", model="m")
+    monkeypatch.setattr(llm_module, "completion", busy)
+    client = LLM(conn=conn, log_path=tmp_path / "calls.jsonl")
+    client.sleep = lambda s: None
+    chat = Chat(conn, kb, "S01", client)
+    reply, _ = chat.handle("how do I improve my python skills?")      # intent + side_question both fail
+    out = capsys.readouterr().out
+    assert out.count("retrying") == 1 and "model is busy (rate-limited), retrying…" in out
+    assert reply.startswith("Python is already a strength for you")
+    chat.handle("any courses for programming?")
+    assert capsys.readouterr().out.count("retrying") == 1                # one line again for the next message

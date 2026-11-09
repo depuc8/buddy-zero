@@ -56,7 +56,7 @@ def test_429_is_retried_with_growing_backoff(client, monkeypatch, capsys):
     calls = script(monkeypatch, rate_limit(), rate_limit(), "hello")
     assert client.ask("side_question", MSGS) == "hello"
     out = capsys.readouterr().out
-    assert "model is slow, retrying (2/3)…" in out and "model is slow, retrying (3/3)…" in out
+    assert out.count("retrying") == 1 and "model is busy (rate-limited), retrying…" in out
     assert len(calls) == 3
     assert len(client.sleeps) == 2 and client.sleeps[1] > client.sleeps[0]
     rec = log_lines(client)[-1]
@@ -152,3 +152,10 @@ def test_truncated_reply_is_not_re_asked(client, monkeypatch):
     assert len(calls) == 1
     rec = log_lines(client)[-1]
     assert rec["outcome"] == "truncated: finish_reason=length" and rec["total_tokens"] == 15
+
+
+def test_timeout_retry_line_says_slow_once(client, monkeypatch, capsys):
+    script(monkeypatch, timeout_error(), timeout_error(), "hello")
+    assert client.ask("side_question", MSGS) == "hello"
+    out = capsys.readouterr().out
+    assert out.count("retrying") == 1 and "model is slow, retrying…" in out

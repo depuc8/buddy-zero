@@ -49,7 +49,17 @@ ELIGIBILITY_RE = re.compile(r"\b(minors?|eligib\w*|overload\w*|extra courses?|ca
                             r"(course|minor|subject)s?)\b", re.IGNORECASE)
 # KB vocabulary: a message using these words is about studies, so the fallback never calls it off-topic.
 ON_TOPIC_RE = re.compile(r"\b(minors?|ides?|electives?|cpi|spi|credits?|prerequisites?|pre-?reqs?|semesters?|sem|"
-                         r"core|courses?|syllabus|grades?)\b", re.IGNORECASE)
+                         r"core|courses?|syllabus|grades?|python|programming|coding|code|linear algebra|"
+                         r"probability|statistics|stats|ml|machine learning|maths?|improve|learn|learning|study|"
+                         r"studying|revise|practi[cs]e|get better|skills?)\b", re.IGNORECASE)
+# Words a student uses for the skills the policy tracks (for the offline side-question answer).
+SKILL_ALIASES = {
+    "python": ["python"],
+    "programming fundamentals and data structures": ["programming", "coding", "data structure"],
+    "linear algebra": ["linear algebra", "matrix", "matrices", "eigen", "maths", "math"],
+    "probability and statistics": ["probability", "statistics", "stats", "maths", "math"],
+    "machine learning": ["machine learning", "ml", "deep learning", "neural"],
+}
 # The AI&DS minor's full list, per the user (AIDS p.5): CS2202 is part of it but is NOT in courses.json,
 # so it is only mentioned, never planned.
 MINOR_NOT_MODELLED = "The full AI&DS minor also includes CS2202, which isn't modelled in my knowledge base."
@@ -414,6 +424,7 @@ class Chat:
     def handle(self, message):
         """Returns (reply, intent). Every turn and one summary event go to memory."""
         db.add_turn(self.conn, self.sid, self.session, "student", message)
+        self.llm.retry_shown = False           # at most one "retrying" line per message
         self.prev_follow_up, self.last_follow_up = self.last_follow_up, None
         intent = self.parse(message)
         if INJECTION_RE.search(message):
@@ -787,15 +798,50 @@ class Chat:
                              cpi=self.cpi_status(),
                              summary="; ".join(e["detail"] for e in events), turns=turns)
         answer = self.llm.ask("side_question", msgs, validate=self.no_plan_claims)
-        if answer is None:
-            answer = ("I don't have a reliable answer for that right now (the language model is offline, "
-                      "or its answer failed my checks).")
+        if answer is None:              # no model (offline, rate-limited, or reply rejected): answer from code
+            answer = self.side_fallback(message)
             return answer, self.event("other", f"side question: {message[:60]}",
                                       f"you asked about {topic_of(message)[:50]}")
         subject = topic_of(message)
         found = self.grounded_matches(subject)
         return self.with_follow_up(answer, "side_question", subject=subject if found else None), \
             self.event("other", f"side question: {message[:60]}", f"you asked about {subject[:50]}")
+
+    def side_fallback(self, message):
+        """Code-only answer: the skills the question mentions, from the profile and the plan's KB topics."""
+        low = message.lower()
+        skills = [s for s, words in SKILL_ALIASES.items()
+                  if any(re.search(rf"\b{re.escape(w)}\b", low) for w in words)]
+        lines = []
+        for name in skills:
+            skill = next((s for s in self.plan["diagnosis"]["skills"] if s["skill"] == name), None)
+            if skill:
+                proof = next((e["value"] for e in skill["evidence"] if e["source"] == skill["decided_by"]), "")
+                lines.append({
+                    "strength": f"{name.capitalize()} is already a strength for you ({proof}).",
+                    "gap": f"{name.capitalize()} is one of your gaps ({proof}).",
+                    "ok": f"{name.capitalize()} is at an OK level for you ({proof}).",
+                }.get(skill["level"], f"{name.capitalize()} is unverified: only your own word so far."))
+            using = [i for i in self.plan["items"] if i["slot"] != "self-study"
+                     and matching_topics(self.kb["courses"][i["code"]], name, self.kb)]
+            if using:
+                lines.append("Courses in your plan that use it: "
+                             + ", ".join(f"{i['code']} (Sem {i['semester']})" for i in using) + ".")
+            study = [i for i in self.plan["items"] if i["slot"] == "self-study"
+                     and i["reasons"][0].split(":", 1)[1] == name]
+            if study:
+                lines.append(f"Your self-study revises it in Semester {study[0]['semester']} "
+                             f"({study[0]['code']} topics).")
+        if not lines:                   # no tracked skill named: try the grounded topic search
+            subject = topic_of(message)
+            found = self.grounded_matches(subject)
+            if found:
+                lines.append(self.topic_template(subject, found))
+        if not lines:
+            return ("A full answer to that needs the language model, which isn't available right now. Ask again "
+                    "in a minute; meanwhile I can still answer questions about your courses, rules and CPI.")
+        lines.append("A full explanation needs the language model, which isn't available right now.")
+        return "\n".join(lines)
 
     def no_plan_claims(self, text):
         """A side answer is general knowledge only: what the plan covers is answered by code (topic_search),

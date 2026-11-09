@@ -78,6 +78,7 @@ class LLM:
                                "no LLM_API_KEY set" if not self.api_key else
                                "no LLM_MODEL set" if not self.model else None)
         self.notice_shown = False
+        self.retry_shown = False            # chat resets this for every message
         self.stats = {"calls": 0, "cache_hits": 0, "fallbacks": 0, "prompt": 0, "completion": 0, "seconds": 0.0}
 
     # --- public -------------------------------------------------------------
@@ -143,7 +144,10 @@ class LLM:
                 if attempt == max_attempts - 1:
                     return None, {}, retries, f"gave up after {max_attempts} attempts: {type(e).__name__}"
                 retries += 1
-                self.progress(f"model is slow, retrying ({attempt + 2}/{max_attempts})…")
+                if not self.retry_shown:     # at most one retry line per message
+                    busy = isinstance(e, litellm.RateLimitError)
+                    self.progress("model is busy (rate-limited), retrying…" if busy else "model is slow, retrying…")
+                    self.retry_shown = True
                 self.sleep(BACKOFF_BASE_S * 2 ** attempt + random.uniform(0, 1))   # jitter
             except Exception as e:   # auth, bad request, ...: retrying will not help
                 return None, {}, retries, f"error: {type(e).__name__}"
