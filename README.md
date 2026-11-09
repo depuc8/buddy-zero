@@ -62,10 +62,10 @@ Approximate tokens and latency per call, from `logs/llm_calls.jsonl`, and the li
 | `topic_search` (only the KB matches code found) | ~270 | ~260 | ~4 s | 20 s × 3 |
 | `self_report` (extract one fact; only the message + skill names) | ~260 | ~130 | ~2.5 s | 20 s × 3 |
 | `gap_advice` (≤ 2 lines, after code lists the gaps) | not measured (rate-limited; served from cache) | | | 20 s × 3 |
-| `eligibility` (rephrase the code's answer) | not measured (rate-limited; served from cache) | | | 20 s × 3 |
 
 Measured on 2026-11-06 with `openrouter/nvidia/nemotron-3-ultra-550b-a55b:free` (one full pass: `plan` plus a
 6-message chat; every call `ok`, no retries). A chat message costs one `intent` call plus at most one other call.
+Eligibility, CPI, gaps, plan views, drop/swap and recall answers are built by code and make no extra LLM call.
 Completion counts include the model's reasoning tokens. Cached repeats cost 0 tokens and no time. Retries back off
 2 s, 4 s (+ jitter) and print a "model is slow, retrying" line; after the last attempt the template text is used.
 

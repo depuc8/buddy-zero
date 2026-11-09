@@ -823,7 +823,7 @@ class Chat:
             if i["slot"] == "self-study":
                 skills, kind, where = i["topics"], "self-study", f"self-study in Semester {i['semester']}"
             else:
-                skills, kind, where = course["skills"], "planned", f"planned, Semester {i['semester']} ({i['slot']})"
+                skills, kind, where = course["skills"], "planned", f"planned for Semester {i['semester']}, {i['slot']}"
             if hits(skills):
                 found.append({"code": i["code"], "title": course["title"], "kind": kind, "where": where,
                               "skills": hits(skills)})
@@ -839,7 +839,8 @@ class Chat:
         passed = [m for m in found if m["kind"] == "passed"]
         if not found:
             return f"None of your planned courses, your self-study or the courses you passed list {subject}."
-        lines = [f"{m['code']} {m['title']} ({m['where']}) lists: {'; '.join(m['skills'])}." for m in planned] \
+        lines = [f"{m['code']} {m['title']} ({m['where']}) lists " + ", ".join(f'"{s}"' for s in m["skills"]) + "."
+                 for m in planned] \
             or [f"None of your planned courses or your self-study list {subject}."]
         lines += [f"{m['code']}, which you passed, covered {'; '.join(m['skills'])}." for m in passed]
         return "\n".join(lines)
@@ -855,8 +856,11 @@ class Chat:
         if not reply:
             return self.topic_template(subject, found)
         by_code = {m["code"]: m for m in found}
-        lines = [f"{it['code']} ({by_code[it['code']]['where']}): {it['skill']}"
-                 + (f": {it['note'].strip()}" if str(it.get("note", "")).strip() else "") for it in reply["items"]]
+        lines = []
+        for it in reply["items"]:      # 'CS2207 (planned for Semester 4, IDE-I) lists "...". <note>'
+            note = str(it.get("note", "")).strip()
+            lines.append(f'{it["code"]} ({by_code[it["code"]]["where"]}) lists "{it["skill"]}".'
+                         + (f" {note[0].upper() + note[1:]}" if note else ""))
         if str(reply.get("summary", "")).strip():
             lines.append(reply["summary"].strip())
         return "\n".join(lines)
@@ -1103,18 +1107,10 @@ class Chat:
         return "\n".join(lines)
 
     def on_eligibility(self, intent, message):
-        facts = self.eligibility_facts()
-        keep = set(re.findall(r"\d+\.\d+", facts)) | set(CODE_RE.findall(facts))
-
-        def validate(text):          # the LLM may only rephrase: every number and course code must survive
-            missing = sorted(k for k in keep if k not in text)
-            if missing:
-                return f"dropped {missing}"
-            extra = sorted(set(CODE_RE.findall(text)) - keep)
-            return f"added course codes {extra}" if extra else None
-        reply = self.llm.ask("eligibility", build_context("eligibility", facts=facts), validate=validate)
-        return reply or facts, self.event("plan", "asked about minor eligibility",
-                                          "we looked at whether you can start the AI&DS minor")
+        """Code-built text only, no LLM rephrase: a real-model run showed the rephrase adding claims we don't
+        have ("based on your SPI trends", "you're close!"), and the code text is already complete."""
+        return self.eligibility_facts(), self.event("plan", "asked about minor eligibility",
+                                                    "we looked at whether you can start the AI&DS minor")
 
     # --- gaps ---------------------------------------------------------------
 

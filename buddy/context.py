@@ -143,11 +143,6 @@ def build_context(purpose, **data):
         user = f"<student_message>{data['message']}</student_message>"
         return [{"role": "system", "content": system}, {"role": "user", "content": user}]
 
-    if purpose == "eligibility":
-        system = (PERSONA + " Rephrase the eligibility answer below for the student, warmly and briefly, in plain "
-                  "text. Keep every number, course code, rule and assumption exactly; add nothing new.")
-        return [{"role": "system", "content": system}, {"role": "user", "content": data["facts"]}]
-
     if purpose == "gap_advice":
         system = (PERSONA + " The student's gaps and strengths were decided by code from their records (given). "
                   "Add at most 2 short lines of general study advice for these gaps, in plain text. "

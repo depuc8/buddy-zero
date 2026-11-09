@@ -374,8 +374,8 @@ def test_related_side_question_offers_the_connection(conn, kb, tmp_path, monkeyp
     reply, _ = chat.handle("what is PCA?")
     assert reply.endswith("Want to see how this connects to your plan?")
     reply, _ = chat.handle("yes")           # the topic of the question (PCA), found in the KB by code
-    assert reply.startswith("CS2207 Introduction to Data Science (planned, Semester 4 (IDE-I)) lists: "
-                            "unsupervised learning: k-means, DBSCAN, GMM, PCA.")
+    assert reply.startswith('CS2207 Introduction to Data Science (planned for Semester 4, IDE-I) lists '
+                            '"unsupervised learning: k-means, DBSCAN, GMM, PCA".')
 
 
 def test_side_question_on_something_only_a_passed_course_covered(conn, kb, tmp_path, monkeypatch):
@@ -560,7 +560,9 @@ def test_topic_reply_with_valid_claims_is_used(conn, kb, tmp_path, monkeypatch):
     chat, _ = online_chat(conn, kb, tmp_path, monkeypatch, {"intent": json.dumps({"intent": "topic_search"}),
                                                             "side_question": good})
     reply, _ = chat.handle("do my courses cover PCA?")
-    assert reply.startswith("CS2207 (planned, Semester 4 (IDE-I)): unsupervised learning: k-means, DBSCAN, GMM, PCA")
+    assert reply.startswith('CS2207 (planned for Semester 4, IDE-I) lists "unsupervised learning: k-means, '
+                            'DBSCAN, GMM, PCA". PCA is part of the unsupervised learning unit.')
+    assert "):" not in reply and "((" not in reply
 
 
 def test_topic_with_no_match_anywhere(chat):
@@ -623,12 +625,11 @@ def test_kb_vocabulary_is_never_off_topic(message):
     assert fallback_intent(message)["intent"] != "off_topic"
 
 
-def test_llm_rephrase_that_drops_a_number_falls_back_to_the_code_answer(conn, kb, tmp_path, monkeypatch):
-    chat, _ = online_chat(conn, kb, tmp_path, monkeypatch,
-                          {"intent": json.dumps({"intent": "eligibility"}),
-                           "side_question": "You need a CPI of 8.0 but you have 7.42. Keep going!"})
-    reply, _ = chat.handle("what minors am I eligible for?")
-    assert "8.62" in reply and reply.startswith("AI&DS minor courses in my knowledge base:")
+def test_eligibility_makes_no_llm_call(conn, kb, tmp_path, monkeypatch):
+    chat, sent = online_chat(conn, kb, tmp_path, monkeypatch, {"intent": json.dumps({"intent": "eligibility"})})
+    reply, intent = chat.handle("what minors am I eligible for?")
+    assert intent == "eligibility" and reply == chat.eligibility_facts()
+    assert [p for p, _ in sent] == ["intent"]                 # only the intent call; the answer is code text
 
 
 # --- plan view -------------------------------------------------------------------
