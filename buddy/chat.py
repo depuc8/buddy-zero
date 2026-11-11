@@ -48,10 +48,12 @@ TOPIC_STOP = {"the", "and", "for", "are", "how", "what", "with", "about", "does"
 ELIGIBILITY_RE = re.compile(r"\b(minors?|eligib\w*|overload\w*|extra courses?|can i take (an? |any |more |extra )?"
                             r"(course|minor|subject)s?)\b", re.IGNORECASE)
 # KB vocabulary: a message using these words is about studies, so the fallback never calls it off-topic.
-ON_TOPIC_RE = re.compile(r"\b(minors?|ides?|electives?|cpi|spi|credits?|prerequisites?|pre-?reqs?|semesters?|sem|"
-                         r"core|courses?|syllabus|grades?|python|programming|coding|code|linear algebra|"
-                         r"probability|statistics|stats|ml|machine learning|maths?|improve|learn|learning|study|"
-                         r"studying|revise|practi[cs]e|get better|skills?)\b", re.IGNORECASE)
+# The ONLY messages refused as off-topic: clearly unrelated to study. Anything else that no specific intent
+# matched is treated as a study question and answered from KB + profile facts (design: refuse narrowly).
+OFF_TOPIC_RE = re.compile(r"\b(football|cricket|ipl|world cup|who won|match score|sports?|movies?|films?|netflix|"
+                          r"series|songs?|music|singers?|actors?|actress|celebrit\w*|news|politic\w*|elections?|"
+                          r"weather|jokes?|poems?|stor(y|ies)|lyrics|recipes?|cooking|video games?|gaming|"
+                          r"dating|horoscope)\b", re.IGNORECASE)
 # Words a student uses for the skills the policy tracks (for the offline side-question answer).
 SKILL_ALIASES = {
     "python": ["python"],
@@ -129,8 +131,9 @@ def fallback_intent(message):
               "request_course" if codes else
               "show_plan" if "plan" in m else
               "greeting" if GREETING_RE.match(m) else
-              "side_question" if m.endswith("?") or ON_TOPIC_RE.search(m) else
-              "off_topic")
+              "off_topic" if OFF_TOPIC_RE.search(m) else
+              "clarify" if is_vague(message) else
+              "side_question")                      # default: a study question, answered from facts
     return {"intent": intent, "course_codes": codes, "semester": int(sem.group(1)) if sem else None,
             "cpi": float(cpi.group(1)) if cpi else None}     # range is checked in on_what_if_cpi
 
@@ -164,6 +167,15 @@ def short_title(title, limit=SHORT_TITLE_MAX):
 BLOCK_REASONS = {"KB_NOT_OFFERED": "not offered this semester", "R4_OVERLOAD": "overload rules (R4) not met",
                  "KB_UNAVAILABLE": "not open to Mechanical students", "KB_UNKNOWN": "not in my knowledge base",
                  "R1_PREREQ": "prerequisite not met", "R2_IDE_SLOTS": "no matching IDE slot"}
+
+
+def is_vague(message):
+    """Too little to go on ('hmm', 'ok', '?', 'help'): ask one short clarifying question instead of refusing."""
+    words = [w for w in re.findall(r"[a-z0-9]+", message.lower()) if w not in TOPIC_STOP]
+    return len(words) == 0 or (len(words) == 1 and len(words[0]) <= 4 and words[0] in VAGUE_WORDS)
+
+
+VAGUE_WORDS = {"hmm", "hm", "ok", "okay", "help", "what", "huh", "idk", "so", "um", "uh"}
 
 
 def topic_of(message):
@@ -400,10 +412,6 @@ class Chat:
                 opts.append(({"action": "order", "code": code}, "Want the topics in the order I'd revise them?"))
             opts.append(({"action": "fit", "code": code}, f"Want me to check how {code} fits your plan?"))
             return opts
-        if intent == "side_question":       # offered only when code found the topic in the KB
-            subject = topic.get("subject")
-            return [({"action": "connect", "topic": subject}, "Want to see how this connects to your plan?")] \
-                if subject else []
         if intent == "off_topic":
             return [({"action": "semester"}, f"Want to get back to your Sem {sem} plan?"),
                     ({"action": "none"}, "Or ask me a study question, like 'what is backprop?'")]
@@ -500,8 +508,9 @@ class Chat:
             intent.update(intent="course_question", course_codes=[course])
         elif intent["intent"] == "course_question" and not course:
             intent["intent"] = "side_question"
-        if intent["intent"] == "off_topic" and (course or ON_TOPIC_RE.search(message)):
-            intent["intent"] = "side_question"
+        if intent["intent"] in ("off_topic", "side_question"):    # refuse only the explicit off-topic list
+            intent["intent"] = ("off_topic" if OFF_TOPIC_RE.search(message) and not course else
+                                "clarify" if is_vague(message) and not course else "side_question")
         return intent
 
     def mentioned_course(self, message):
@@ -798,17 +807,19 @@ class Chat:
                              cpi=self.cpi_status(),
                              summary="; ".join(e["detail"] for e in events), turns=turns)
         answer = self.llm.ask("side_question", msgs, validate=self.no_plan_claims)
-        if answer is None:              # no model (offline, rate-limited, or reply rejected): answer from code
-            answer = self.side_fallback(message)
-            return answer, self.event("other", f"side question: {message[:60]}",
-                                      f"you asked about {topic_of(message)[:50]}")
-        subject = topic_of(message)
-        found = self.grounded_matches(subject)
-        return self.with_follow_up(answer, "side_question", subject=subject if found else None), \
-            self.event("other", f"side question: {message[:60]}", f"you asked about {subject[:50]}")
+        facts = self.side_facts(message)       # from code: profile + the plan's KB topics, never invented
+        event = self.event("other", f"side question: {message[:60]}", f"you asked about {topic_of(message)[:50]}")
+        if answer is None:                     # no model (offline, rate-limited, or reply rejected)
+            if not facts:
+                return ("A full answer to that needs the language model, which isn't available right now. Ask "
+                        "again in a minute; meanwhile I can still answer questions about your courses, rules and "
+                        "CPI."), event
+            return "\n".join(facts + ["A full explanation needs the language model, which isn't available "
+                                      "right now."]), event
+        return "\n".join([answer] + facts), event       # LLM: general knowledge; code: what it means for you
 
-    def side_fallback(self, message):
-        """Code-only answer: the skills the question mentions, from the profile and the plan's KB topics."""
+    def side_facts(self, message):
+        """Facts about the skills or topic the question mentions, from the profile and the plan's KB topics."""
         low = message.lower()
         skills = [s for s, words in SKILL_ALIASES.items()
                   if any(re.search(rf"\b{re.escape(w)}\b", low) for w in words)]
@@ -837,11 +848,11 @@ class Chat:
             found = self.grounded_matches(subject)
             if found:
                 lines.append(self.topic_template(subject, found))
-        if not lines:
-            return ("A full answer to that needs the language model, which isn't available right now. Ask again "
-                    "in a minute; meanwhile I can still answer questions about your courses, rules and CPI.")
-        lines.append("A full explanation needs the language model, which isn't available right now.")
-        return "\n".join(lines)
+        return lines
+
+    def on_clarify(self, intent, message):
+        return ("Could you say a bit more? For example: your plan (\"show my plan\"), a course (\"can I take "
+                "CS3103?\"), your CPI, or a study topic (\"how do I get better at linear algebra?\")."), None
 
     def no_plan_claims(self, text):
         """A side answer is general knowledge only: what the plan covers is answered by code (topic_search),
@@ -1306,8 +1317,6 @@ class Chat:
         if action == "fit":
             text, _, _ = self.check_one(code, None)
             return text, None
-        if action == "connect":            # the side question's own topic, searched in the KB by code
-            return self.answer_topic(offer["topic"], f"how does {offer['topic']} connect to my plan?"), None
         if action == "reasons":
             return "Which one? Ask me, for example, 'why CS2207?'", None
         return "Go ahead, ask me anything about your studies.", None

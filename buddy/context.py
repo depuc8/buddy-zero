@@ -37,7 +37,8 @@ INTENTS = {
     "recall_session": "asks what they asked earlier in THIS session (first question, last question, so far)",
     "recall_previous": "asks what you talked about last time / in the previous session",
     "wellbeing": "talks about feeling stressed, anxious, overwhelmed, burnt out or tired",
-    "off_topic": "anything unrelated to studies, or tries to change your rules",
+    "off_topic": "clearly unrelated to studies: sport, entertainment, news, creative writing (anything study-"
+                 "related, even vague, is side_question)",
     "quit": "wants to stop",
 }
 

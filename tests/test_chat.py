@@ -367,15 +367,14 @@ def test_two_off_topic_messages_get_different_replies(chat):
     assert first.splitlines()[-1] != second.splitlines()[-1]          # follow-up not repeated either
 
 
-def test_related_side_question_offers_the_connection(conn, kb, tmp_path, monkeypatch):
+def test_side_answer_shows_what_it_means_for_the_plan(conn, kb, tmp_path, monkeypatch):
     chat, _ = online_chat(conn, kb, tmp_path, monkeypatch,
                           {"intent": json.dumps({"intent": "side_question"}),
                            "side_question": "PCA finds the directions of largest variance in data."})
     reply, _ = chat.handle("what is PCA?")
-    assert reply.endswith("Want to see how this connects to your plan?")
-    reply, _ = chat.handle("yes")           # the topic of the question (PCA), found in the KB by code
-    assert reply.startswith('CS2207 Introduction to Data Science (planned for Semester 4, IDE-I) lists '
-                            '"unsupervised learning: k-means, DBSCAN, GMM, PCA".')
+    assert reply.splitlines()[0] == "PCA finds the directions of largest variance in data."    # LLM, general
+    assert 'CS2207 Introduction to Data Science (planned for Semester 4, IDE-I) lists ' \
+           '"unsupervised learning: k-means, DBSCAN, GMM, PCA".' in reply                     # code, grounded
 
 
 def test_side_question_on_something_only_a_passed_course_covered(conn, kb, tmp_path, monkeypatch):
@@ -383,9 +382,8 @@ def test_side_question_on_something_only_a_passed_course_covered(conn, kb, tmp_p
                           {"intent": json.dumps({"intent": "side_question"}),
                            "side_question": "A volume integral adds up a quantity over a 3D region."})
     reply, _ = chat.handle("what is a volume integral?")
-    assert reply.endswith("Want to see how this connects to your plan?")
-    reply, _ = chat.handle("yes")
-    assert reply == ("None of your planned courses or your self-study list volume integral.\n"
+    assert reply == ("A volume integral adds up a quantity over a 3D region.\n"
+                     "None of your planned courses or your self-study list volume integral.\n"
                      "MA1101, which you passed, covered multiple integrals.")
 
 
@@ -1108,3 +1106,43 @@ def test_one_retry_line_per_message_in_chat(conn, kb, tmp_path, monkeypatch, cap
     assert reply.startswith("Python is already a strength for you")
     chat.handle("any courses for programming?")
     assert capsys.readouterr().out.count("retrying") == 1                # one line again for the next message
+
+
+# --- refuse narrowly: unmatched messages are study questions ----------------------------
+
+@pytest.mark.parametrize("message", ["how do I improve my python skills?", "any courses for programming?",
+                                     "how should I prepare for ML interviews?"])
+def test_study_questions_are_answered_offline_not_refused(chat, message):
+    reply, intent = chat.handle(message)
+    assert intent == "side_question"
+    assert not reply.startswith(tuple(OFF_TOPIC_REPLIES)) and "reliable answer" not in reply
+
+
+def test_ml_interview_question_gets_facts_from_the_profile_and_plan(chat):
+    reply, _ = chat.handle("how should I prepare for ML interviews?")
+    assert reply.startswith("Machine learning is unverified: only your own word so far.")
+    assert "Courses in your plan that use it: CS2207 (Sem 4), ME3101 (Sem 5)" in reply
+
+
+@pytest.mark.parametrize("message", ["who won the football match?", "recommend me a movie", "write me a poem"])
+def test_clearly_off_topic_is_still_refused(chat, message):
+    reply, intent = chat.handle(message)
+    assert intent == "off_topic" and reply.startswith(tuple(OFF_TOPIC_REPLIES))
+
+
+@pytest.mark.parametrize("message", ["hmm", "ok", "?", "help"])
+def test_vague_messages_get_one_clarifying_question(chat, message):
+    reply, intent = chat.handle(message)
+    assert intent == "clarify" and reply.startswith("Could you say a bit more?")
+
+
+def test_unknown_but_harmless_message_is_not_refused(chat):
+    reply, intent = chat.handle("tell me something useful for my career")
+    assert intent == "side_question" and not reply.startswith(tuple(OFF_TOPIC_REPLIES))
+
+
+def test_llm_off_topic_label_is_overruled_for_study_messages(conn, kb, tmp_path, monkeypatch):
+    chat, _ = online_chat(conn, kb, tmp_path, monkeypatch, {"intent": json.dumps({"intent": "off_topic"}),
+                                                            "side_question": "Practise coding problems daily."})
+    reply, intent = chat.handle("how should I prepare for ML interviews?")
+    assert intent == "side_question" and reply.startswith("Practise coding problems daily.")
